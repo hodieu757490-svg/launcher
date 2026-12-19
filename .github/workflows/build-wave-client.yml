@@ -123,8 +123,9 @@ jobs:
           pwsh .\fxd.ps1 gen -game five
           $sln = Get-ChildItem -Path "code\build\five" -Filter "*.sln" | Select-Object -First 1
           if (-not $sln) { throw "No .sln generated in code\build\five" }
-          Write-Host "Building solution: $($sln.FullName)"
-          msbuild $sln.FullName /p:Configuration=Release /p:Platform=x64 /m:4 /v:minimal
+          $winSdk = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" -Directory | Where-Object { $_.Name -match '^10\.0\.' } | Sort-Object Name -Descending | Select-Object -First 1).Name
+          Write-Host "Building solution: $($sln.FullName) with WindowsTargetPlatformVersion=$winSdk"
+          msbuild $sln.FullName /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=$winSdk /m:4 /v:minimal
 
       - name: Generate & Compile WaveFXServer (CitizenFX Server + wsc_wasm_runtime.dll)
         if: inputs.build_target == 'both' || inputs.build_target == 'server-only'
@@ -134,8 +135,9 @@ jobs:
           pwsh .\fxd.ps1 gen -game server
           $sln = Get-ChildItem -Path "code\build\server" -Filter "*.sln" | Select-Object -First 1
           if (-not $sln) { throw "No .sln generated in code\build\server" }
-          Write-Host "Building solution: $($sln.FullName)"
-          msbuild $sln.FullName /p:Configuration=Release /p:Platform=x64 /m:4 /v:minimal
+          $winSdk = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" -Directory | Where-Object { $_.Name -match '^10\.0\.' } | Sort-Object Name -Descending | Select-Object -First 1).Name
+          Write-Host "Building solution: $($sln.FullName) with WindowsTargetPlatformVersion=$winSdk"
+          msbuild $sln.FullName /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=$winSdk /m:4 /v:minimal
 
       - name: Package WaveClient-win64.zip & SHA-256 client-manifest.json
         if: inputs.build_target == 'both' || inputs.build_target == 'client-only'
