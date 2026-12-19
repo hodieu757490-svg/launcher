@@ -112,7 +112,23 @@ jobs:
         shell: pwsh
         run: |
           Set-Location "${{ github.workspace }}\fivem-src"
-          pwsh .\fxd.ps1 get-chrome
+          # Download & cleanly flatten CEF archive into vendor\cef (fixes nested include\include issue)
+          $cefName = (Get-Content -Encoding ascii "vendor\cef\cef_build_name.txt").Trim()
+          $cefZip = "code\build\$cefName.zip"
+          New-Item -ItemType Directory -Force -Path "code\build" | Out-Null
+          curl.exe -fSL --retry 3 --create-dirs -o $cefZip "https://cfx-content.akamaized.net/mirrors/vendor/cef/v144/$cefName.zip"
+          $cefTmp = "code\build\cef_extract"
+          if (Test-Path $cefTmp) { Remove-Item $cefTmp -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path $cefTmp | Out-Null
+          & "$env:WINDIR\system32\tar.exe" -C $cefTmp -xf $cefZip
+          $cefSrc = if (Test-Path "$cefTmp\$cefName\include\cef_app.h") { "$cefTmp\$cefName" } else { $cefTmp }
+          robocopy $cefSrc "vendor\cef" /E /NFL /NDL /NJH /NJS /NC /NS | Out-Null
+          if ($LASTEXITCODE -ge 8) { throw "robocopy CEF failed with exit code $LASTEXITCODE" }
+          Remove-Item $cefTmp -Recurse -Force -ErrorAction SilentlyContinue
+          if (-not (Test-Path "vendor\cef\include\cef_app.h")) {
+            throw "FATAL: vendor\cef\include\cef_app.h missing after CEF extraction!"
+          }
+          Write-Host "Verified CEF headers at vendor\cef\include\cef_app.h!" -ForegroundColor Green
           cmd /c prebuild.cmd
 
       - name: Generate & Compile WaveClient (CitizenFX GTA V Client)
@@ -121,9 +137,11 @@ jobs:
         run: |
           Set-Location "${{ github.workspace }}\fivem-src"
           pwsh .\fxd.ps1 gen -game five
-          $sln = Get-ChildItem -Path "code\build\five" -Filter "*.sln" | Select-Object -First 1
+          $sln = Get-ChildItem -Path "code\build\five" -Recurse -Filter "*.sln" | Select-Object -First 1
           if (-not $sln) { throw "No .sln generated in code\build\five" }
           $winSdk = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" -Directory | Where-Object { $_.Name -match '^10\.0\.' } | Sort-Object Name -Descending | Select-Object -First 1).Name
+          Write-Host "Restoring NuGet packages for $($sln.FullName)..."
+          nuget restore $sln.FullName -PackagesDirectory "$($sln.DirectoryName)\packages" -NonInteractive
           Write-Host "Building solution: $($sln.FullName) with WindowsTargetPlatformVersion=$winSdk"
           msbuild $sln.FullName /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=$winSdk /m:4 /v:minimal
 
@@ -133,9 +151,11 @@ jobs:
         run: |
           Set-Location "${{ github.workspace }}\fivem-src"
           pwsh .\fxd.ps1 gen -game server
-          $sln = Get-ChildItem -Path "code\build\server" -Filter "*.sln" | Select-Object -First 1
+          $sln = Get-ChildItem -Path "code\build\server" -Recurse -Filter "*.sln" | Select-Object -First 1
           if (-not $sln) { throw "No .sln generated in code\build\server" }
           $winSdk = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" -Directory | Where-Object { $_.Name -match '^10\.0\.' } | Sort-Object Name -Descending | Select-Object -First 1).Name
+          Write-Host "Restoring NuGet packages for $($sln.FullName)..."
+          nuget restore $sln.FullName -PackagesDirectory "$($sln.DirectoryName)\packages" -NonInteractive
           Write-Host "Building solution: $($sln.FullName) with WindowsTargetPlatformVersion=$winSdk"
           msbuild $sln.FullName /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=$winSdk /m:4 /v:minimal
 
