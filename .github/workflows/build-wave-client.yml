@@ -1,0 +1,168 @@
+name: Build WAVE ROLEPLAY Custom Client & FXServer (CitizenFX C++ Fork)
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_target:
+        description: "What to build"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - both
+          - client-only
+          - server-only
+      client_version:
+        description: "Client release version (e.g. 0.1.0)"
+        required: true
+        default: "0.1.0"
+      backend_url:
+        description: "WAVE ROLEPLAY Rust Backend URL"
+        required: true
+        default: "http://127.0.0.1:8080"
+      cdn_base_url:
+        description: "CDN base URL where WaveClient files will be hosted"
+        required: false
+        default: "http://127.0.0.1:8080/downloads/client"
+
+concurrency:
+  group: wave-citizenfx-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-citizenfx:
+    runs-on: windows-2022
+    timeout-minutes: 240
+    env:
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Maximize free disk space on Windows runner (~75+ GB needed for CitizenFX)
+        shell: pwsh
+        run: |
+          Write-Host "Free space BEFORE cleanup:"
+          Get-PSDrive C | Select-Object Name, @{N='FreeGB';E={[math]::Round($_.Free/1GB,2)}}
+          $toRemove = @(
+            "C:\Android",
+            "C:\Program Files\dotnet\sdk-manifests",
+            "C:\ProgramData\Microsoft\VisualStudio\Packages",
+            "C:\hostedtoolcache\windows\CodeQL",
+            "C:\SeleniumWebDrivers",
+            "C:\Program Files (x86)\Android"
+          )
+          foreach ($p in $toRemove) {
+            if (Test-Path $p) {
+              Remove-Item $p -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+          Write-Host "Free space AFTER cleanup:"
+          Get-PSDrive C | Select-Object Name, @{N='FreeGB';E={[math]::Round($_.Free/1GB,2)}}
+
+      - name: Checkout WAVE ROLEPLAY Platform
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain + WASM targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown,wasm32-wasip1
+
+      - name: Build Rust/WASM Lua Runtime DLL (wsc_wasm_runtime.dll)
+        shell: pwsh
+        run: |
+          cargo build -p wasm-lua-runtime --release
+          Get-ChildItem target\release\wsc_wasm_runtime.* | Select-Object Name, Length
+
+      - name: Install CitizenFX build prerequisites (NASM + Python + git longpaths)
+        shell: pwsh
+        run: |
+          git config --global core.longpaths true
+          git config --global core.symlinks true
+          choco install nasm -y --no-progress
+          $env:PATH = "C:\Program Files\NASM;$env:PATH"
+          echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Shallow-clone citizenfx/fivem and initialize submodules
+        shell: pwsh
+        run: |
+          $fivemDir = "${{ github.workspace }}\fivem-src"
+          git clone --depth 1 https://github.com/citizenfx/fivem.git $fivemDir
+          Set-Location $fivemDir
+          git submodule update --init --depth 1 --jobs 8
+
+      - name: Apply WAVE ROLEPLAY C++ Branding, Direct-Launch & WASM Runtime Patches
+        shell: pwsh
+        run: |
+          .\citizenfx-fork\patches\apply-wave-patches.ps1 `
+            -FivemDir "${{ github.workspace }}\fivem-src" `
+            -RepoRoot "${{ github.workspace }}" `
+            -BackendUrl "${{ inputs.backend_url }}" `
+            -ProductName "WaveClient" `
+            -BrandTitle "WAVE ROLEPLAY"
+
+      - name: Setup Visual Studio 2022 Developer Environment & Build CitizenFX Tools (fxd)
+        shell: pwsh
+        run: |
+          Set-Location "${{ github.workspace }}\fivem-src"
+          # Build fxd helper CLI shipped inside citizenfx/fivem
+          if (Test-Path "ext\cfx-ui") {
+            Write-Host "Preparing CitizenFX project generator..."
+          }
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -property installationPath
+          Write-Host "VS2022 Path: $vsPath"
+
+      - name: Compile WaveClient (CitizenFX GTA V Client)
+        if: inputs.build_target == 'both' || inputs.build_target == 'client-only'
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cd /d "${{ github.workspace }}\fivem-src"
+          call fxd.cmd gen -game five
+          call fxd.cmd build -game five -config release
+        continue-on-error: false
+
+      - name: Compile WaveFXServer (CitizenFX Server + wsc_wasm_runtime.dll)
+        if: inputs.build_target == 'both' || inputs.build_target == 'server-only'
+        shell: cmd
+        run: |
+          call "C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"
+          cd /d "${{ github.workspace }}\fivem-src"
+          call fxd.cmd gen -game server
+          call fxd.cmd build -game server -config release
+        continue-on-error: false
+
+      - name: Package WaveClient-win64.zip & SHA-256 client-manifest.json
+        if: inputs.build_target == 'both' || inputs.build_target == 'client-only'
+        shell: pwsh
+        run: |
+          $binDir = "${{ github.workspace }}\fivem-src\code\bin\five\release"
+          if (Test-Path $binDir) {
+            .\citizenfx-fork\scripts\package-client-manifest.ps1 `
+              -BinDir $binDir `
+              -OutDir "${{ github.workspace }}\dist-artifacts" `
+              -Version "${{ inputs.client_version }}" `
+              -CdnBaseUrl "${{ inputs.cdn_base_url }}"
+          }
+
+      - name: Package WaveFXServer-win64.zip (with wsc_wasm_runtime.dll)
+        if: inputs.build_target == 'both' || inputs.build_target == 'server-only'
+        shell: pwsh
+        run: |
+          $srvBin = "${{ github.workspace }}\fivem-src\code\bin\server\windows\release"
+          $outDir = "${{ github.workspace }}\dist-artifacts"
+          New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+          if (Test-Path $srvBin) {
+            Copy-Item "${{ github.workspace }}\target\release\wsc_wasm_runtime.dll" "$srvBin\wsc_wasm_runtime.dll" -Force
+            Compress-Archive -Path "$srvBin\*" -DestinationPath "$outDir\WaveFXServer-win64.zip" -CompressionLevel Optimal
+          }
+
+      - name: Upload WaveClient & WaveFXServer Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wave-roleplay-citizenfx-v${{ inputs.client_version }}
+          path: |
+            dist-artifacts/WaveClient-win64.zip
+            dist-artifacts/WaveFXServer-win64.zip
+            dist-artifacts/client-manifest.json
+            target/release/wsc_wasm_runtime.dll
+          retention-days: 14

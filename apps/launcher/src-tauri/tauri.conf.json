@@ -1,0 +1,56 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Wave Launcher",
+  "version": "1.0.4",
+  "identifier": "gg.waveroleplay.launcher",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Wave Launcher — WAVE ROLEPLAY",
+        "width": 1120,
+        "height": 680,
+        "resizable": false,
+        "decorations": false,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "createUpdaterArtifacts": true,
+    "publisher": "WAVE ROLEPLAY",
+    "shortDescription": "Official Desktop Launcher for WAVE ROLEPLAY GTA V RP",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["Vietnamese", "English"],
+        "displayLanguageSelector": false
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "dangerousInsecureTransportProtocol": true,
+      "endpoints": [
+        "http://localhost:8080/api/v1/updater/launcher/{{target}}/{{arch}}/{{current_version}}"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZCNTA5NDc4NDE2NENFOUUKUldTZXptUkJlSlJRKzRnTlo4Rnk3elVHUmdBRDdiclppRVYxaWUzRzJWYU9qaTZ2Q2EvQytzaGgK"
+    }
+  }
+}
