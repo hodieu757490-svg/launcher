@@ -4,9 +4,9 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        display: ['"Russo One"', '"Chakra Petch"', 'system-ui', 'sans-serif'],
-        sans: ['"Chakra Petch"', '"Segoe UI"', 'system-ui', 'sans-serif'],
-        mono: ['"JetBrains Mono"', 'Consolas', 'monospace'],
+        display: ['"Chakra Petch"', '"Be Vietnam Pro"', 'system-ui', 'sans-serif'],
+        sans: ['"Chakra Petch"', '"Be Vietnam Pro"', '"Segoe UI"', 'system-ui', 'sans-serif'],
+        mono: ['"JetBrains Mono"', '"Be Vietnam Pro"', 'Consolas', 'monospace'],
       },
       colors: {
         smoke: {

@@ -18,12 +18,18 @@
     overflow: hidden;
     user-select: none;
     background-color: #11141a;
-    font-family: 'Chakra Petch', 'Segoe UI', system-ui, sans-serif;
+    font-family: 'Chakra Petch', 'Be Vietnam Pro', 'Segoe UI', system-ui, sans-serif;
   }
 
   input,
   textarea {
     user-select: text;
+  }
+}
+
+@layer utilities {
+  .font-display {
+    font-weight: 700;
   }
 }
 
