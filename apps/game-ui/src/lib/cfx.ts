@@ -46,13 +46,17 @@ export function invokeNativeSafe(name: string, payload = ''): void {
 }
 
 /**
- * Must be called immediately on UI mount so CitizenFX displays the fullscreen mpMenu
- * and enables server status / convar sync.
+ * Must be called immediately on UI mount so CitizenFX displays the fullscreen mpMenu.
+ * NOTE: Do NOT call backfillEnable unless handling backfillDone, otherwise NetLibrary
+ * pauses at "Requesting server permissions..." waiting for backfillDone!
  */
 export function initWaveNativeBridge(): void {
   invokeNativeSafe('getMinModeInfo', '');
-  invokeNativeSafe('backfillEnable', '');
   invokeNativeSafe('getConvars', '');
+}
+
+export function acknowledgeBackfill(): void {
+  invokeNativeSafe('backfillDone', '');
 }
 
 export function connectToWaveServer(address: string): void {

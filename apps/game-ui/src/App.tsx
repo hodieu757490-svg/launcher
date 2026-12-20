@@ -31,6 +31,7 @@ import {
   UserProfile,
 } from './lib/api';
 import {
+  acknowledgeBackfill,
   cancelWaveConnection,
   ConnectCardPayload,
   ConnectFailedPayload,
@@ -128,13 +129,21 @@ export function App() {
           }));
           break;
         }
+        case 'backfillServerInfo': {
+          acknowledgeBackfill();
+          break;
+        }
         case 'connectFailed': {
           const data = (msg.data || msg) as ConnectFailedPayload;
+          const failMsg =
+            (typeof msg.message === 'string' && msg.message) ||
+            data.message ||
+            'Kết nối tới máy chủ WAVE ROLEPLAY bị từ chối.';
           setLaunching(false);
           setConnModal({
             phase: 'failed',
             serverName: primaryServer?.name || 'WAVE ROLEPLAY',
-            message: data.message || 'Kết nối tới máy chủ WAVE ROLEPLAY bị từ chối.',
+            message: failMsg,
             count: 0,
             total: 0,
             cancelable: false,
