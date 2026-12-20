@@ -18,6 +18,8 @@ import {
 import {
   AuthResponse,
   DEFAULT_BACKEND_URL,
+  DetectedDiscordAccount,
+  detectLocalDiscord,
   fetchMe,
   fetchNews,
   fetchServers,
@@ -66,6 +68,8 @@ export function App() {
   const [loadingData, setLoadingData] = useState(false);
   const [checkingRole, setCheckingRole] = useState(false);
   const [launching, setLaunching] = useState(false);
+  const [discordLive, setDiscordLive] = useState<'checking' | 'ok' | 'missing' | 'mismatch'>('checking');
+  const [detectedDiscord, setDetectedDiscord] = useState<DetectedDiscordAccount | null>(null);
   const [nickname, setNickname] = useState<string>(() => localStorage.getItem(STORAGE_NICK) || '');
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
@@ -236,7 +240,37 @@ export function App() {
     };
   }, [backendUrl, token]);
 
-  // 4. Poll live server status & news
+  // 4. Live Discord Desktop check (mandatory while using WaveClient.exe)
+  const checkDiscordAppLive = useCallback(async (): Promise<'ok' | 'missing' | 'mismatch'> => {
+    if (!user) return 'missing';
+    try {
+      const detected = await detectLocalDiscord(backendUrl);
+      setDetectedDiscord(detected);
+      if (!detected) {
+        setDiscordLive('missing');
+        return 'missing';
+      }
+      if (user.discord_id && detected.id !== user.discord_id) {
+        setDiscordLive('mismatch');
+        return 'mismatch';
+      }
+      setDiscordLive('ok');
+      return 'ok';
+    } catch {
+      setDetectedDiscord(null);
+      setDiscordLive('missing');
+      return 'missing';
+    }
+  }, [backendUrl, user]);
+
+  useEffect(() => {
+    if (!user) return;
+    checkDiscordAppLive();
+    const timer = window.setInterval(checkDiscordAppLive, 5000);
+    return () => window.clearInterval(timer);
+  }, [user, checkDiscordAppLive]);
+
+  // 5. Poll live server status & news
   const refreshDashboard = useCallback(async () => {
     setLoadingData(true);
     try {
@@ -304,6 +338,33 @@ export function App() {
     if (!token || !user) return;
     setLaunching(true);
     try {
+      // Mandatory live Discord Desktop verification right before issuing Join Ticket
+      const liveStatus = await checkDiscordAppLive();
+      if (liveStatus === 'missing') {
+        setConnModal({
+          phase: 'warning',
+          serverName: primaryServer?.name || 'WAVE ROLEPLAY',
+          message:
+            'Không phát hiện ứng dụng Discord đang mở trên máy tính!\nVui lòng mở phần mềm Discord rồi bấm "Kiểm tra lại" trước khi vào thành phố WAVE ROLEPLAY.',
+          count: 0,
+          total: 0,
+          cancelable: false,
+        });
+        return;
+      }
+      if (liveStatus === 'mismatch') {
+        setConnModal({
+          phase: 'warning',
+          serverName: primaryServer?.name || 'WAVE ROLEPLAY',
+          message:
+            'Tài khoản Discord đang mở trên máy không khớp với tài khoản đã xác minh trong Client!\nVui lòng chuyển về đúng tài khoản Discord hoặc bấm "Đổi Discord" để xác minh lại.',
+          count: 0,
+          total: 0,
+          cancelable: false,
+        });
+        return;
+      }
+
       const targetSlug = primaryServer?.slug || 'main-rp';
       const hwid = `wave-client-${user.discord_id || user.id}`;
       const ticketRes = await issueJoinTicket(backendUrl, token, targetSlug, hwid);
@@ -366,6 +427,8 @@ export function App() {
 
   const roleReady =
     user.whitelist_status === 'approved' || user.whitelist_status === 'role_not_configured';
+  const discordRunningOk = discordLive === 'ok';
+  const canJoinServer = roleReady && discordRunningOk;
   const serverOnline = (primaryServer?.status || 'online') === 'online';
   const displayName = user.discord_username || user.username;
 
@@ -568,7 +631,48 @@ export function App() {
               </div>
 
               {/* Bottom Controls & Highlights */}
-              <div className="space-y-5">
+              <div className="space-y-4">
+                {/* Mandatory Live Discord Desktop Warning Banner */}
+                {discordLive !== 'ok' && discordLive !== 'checking' && (
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5 bg-rose-950/45 border border-rose-500/45 border-l-2 border-l-rose-500 text-rose-200 animate-enter">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <AlertCircle className="w-5 h-5 text-rose-400 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-display tracking-wider text-rose-300 uppercase">
+                          {discordLive === 'missing'
+                            ? 'CHƯA MỞ ỨNG DỤNG DISCORD — KHÔNG THỂ VÀO GAME'
+                            : 'TÀI KHOẢN DISCORD KHÔNG TRÙNG KHỚP'}
+                        </p>
+                        <p className="text-xs text-slate-200 mt-0.5 truncate">
+                          {discordLive === 'missing'
+                            ? 'Vui lòng mở phần mềm Discord trên máy tính rồi bấm Kiểm tra lại.'
+                            : `Discord đang mở (@${detectedDiscord?.username || '?'}) khác với tài khoản đã xác nhận (${displayName}).`}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="shrink-0 flex items-center gap-2">
+                      {discordLive === 'mismatch' && (
+                        <button
+                          type="button"
+                          onClick={handleLogout}
+                          className="px-3 py-1.5 bg-smoke-900/90 hover:bg-cobalt-700/30 border border-white/15 text-[11px] font-mono uppercase tracking-wider text-slate-100 transition cursor-pointer"
+                        >
+                          Đổi Discord
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => checkDiscordAppLive()}
+                        className="flex items-center gap-1.5 px-3 py-1.5 bg-rose-600/30 hover:bg-rose-600/50 border border-rose-400/50 text-[11px] font-mono uppercase tracking-wider text-white transition cursor-pointer"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        Quét lại
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Whitelist Role Bar */}
                 <div
                   className={`flex items-center justify-between gap-4 px-4 py-3.5 border border-l-2 ${
@@ -607,12 +711,16 @@ export function App() {
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
                   <button
                     type="button"
-                    disabled={launching || !roleReady}
+                    disabled={launching || !canJoinServer}
                     onClick={handlePlayNow}
                     className="cobalt-cta sm:col-span-8 py-4 px-8 font-display text-base tracking-[0.16em] text-white flex items-center justify-center gap-3 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-cobalt-400"
                   >
                     <Play className="w-5 h-5 fill-current" />
-                    {launching ? 'ĐANG KẾT NỐI VÀO THÀNH PHỐ...' : 'VÀO THÀNH PHỐ NGAY'}
+                    {launching
+                      ? 'ĐANG KẾT NỐI VÀO THÀNH PHỐ...'
+                      : !discordRunningOk
+                        ? 'VUI LÒNG MỞ DISCORD ĐỂ VÀO GAME'
+                        : 'VÀO THÀNH PHỐ NGAY'}
                   </button>
 
                   <button
