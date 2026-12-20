@@ -606,16 +606,54 @@ async fn discord_local_confirm(
     Ok(Json(AuthResponse { token, user }))
 }
 
-/// Detects locally open Discord Desktop account via Windows Named Pipe (`\\.\pipe\discord-ipc-0..9`)
-/// so the in-game `WaveClient.exe` UI can offer 1-click "Đây có phải Discord của bạn không?" confirmation.
+/// Detects locally open Discord Desktop account via process check + non-blocking Windows Named Pipe
+/// (`\\.\pipe\discord-ipc-0..9`) with a strict timeout & cache so busy RPC pipes never stall login/connect.
 async fn discord_local_detect(State(state): State<AppState>) -> AppResult<Json<serde_json::Value>> {
+    // 1. Fast OS process check (~30ms): if Discord Desktop is NOT running at all, immediately clear cache & return null!
+    let discord_process_running = tokio::task::spawn_blocking(|| -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let out = std::process::Command::new("tasklist")
+                .args(["/NH", "/FO", "CSV"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+            if let Ok(output) = out {
+                let text = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+                return text.contains("\"discord.exe\"")
+                    || text.contains("\"discordptb.exe\"")
+                    || text.contains("\"discordcanary.exe\"");
+            }
+            true
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            false
+        }
+    })
+    .await
+    .unwrap_or(false);
+
+    if !discord_process_running {
+        *state.last_local_discord.write().await = None;
+        return Ok(Json(json!({ "detected": serde_json::Value::Null })));
+    }
+
+    // 2. If we already cached the active Discord identity while Discord.exe is still running, return fast
+    //    (avoids hammering Discord's limited IPC pipe slots every 5 seconds while WaveClient Rich Presence is active).
+    if let Some(cached) = state.last_local_discord.read().await.clone() {
+        return Ok(Json(json!({ "detected": cached })));
+    }
+
     let client_id = state
         .config
         .discord_client_id
         .clone()
         .unwrap_or_else(|| "1526599897527357571".to_string());
 
-    let detected = tokio::task::spawn_blocking(move || -> Option<serde_json::Value> {
+    // 3. Probe Discord IPC pipes with a strict 700ms timeout so it NEVER hangs!
+    let probe = tokio::task::spawn_blocking(move || -> Option<serde_json::Value> {
         #[cfg(target_os = "windows")]
         {
             use std::fs::OpenOptions;
@@ -667,9 +705,16 @@ async fn discord_local_detect(State(state): State<AppState>) -> AppResult<Json<s
             }
         }
         None
-    })
-    .await
-    .unwrap_or(None);
+    });
+
+    let detected = match tokio::time::timeout(std::time::Duration::from_millis(700), probe).await {
+        Ok(Ok(val)) => val,
+        _ => None,
+    };
+
+    if let Some(ref acc) = detected {
+        *state.last_local_discord.write().await = Some(acc.clone());
+    }
 
     Ok(Json(json!({ "detected": detected })))
 }

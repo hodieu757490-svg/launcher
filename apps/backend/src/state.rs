@@ -19,6 +19,7 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub oauth_states: Arc<RwLock<HashMap<String, PendingOAuthState>>>,
     pub poll_tokens: Arc<RwLock<HashMap<String, (String, DateTime<Utc>)>>>,
+    pub last_local_discord: Arc<RwLock<Option<serde_json::Value>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -37,6 +38,7 @@ impl AppState {
             http: reqwest::Client::new(),
             oauth_states: Arc::new(RwLock::new(HashMap::new())),
             poll_tokens: Arc::new(RwLock::new(HashMap::new())),
+            last_local_discord: Arc::new(RwLock::new(None)),
         }
     }
 

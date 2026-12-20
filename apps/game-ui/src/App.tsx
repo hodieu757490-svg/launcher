@@ -337,6 +337,14 @@ export function App() {
   const handlePlayNow = async () => {
     if (!token || !user) return;
     setLaunching(true);
+    setConnModal({
+      phase: 'connecting',
+      serverName: primaryServer?.name || 'WAVE ROLEPLAY',
+      message: 'Đang kiểm tra ứng dụng Discord & xác thực vé vào thành phố...',
+      count: 1,
+      total: 10,
+      cancelable: true,
+    });
     try {
       // Mandatory live Discord Desktop verification right before issuing Join Ticket
       const liveStatus = await checkDiscordAppLive();
@@ -345,7 +353,7 @@ export function App() {
           phase: 'warning',
           serverName: primaryServer?.name || 'WAVE ROLEPLAY',
           message:
-            'Không phát hiện ứng dụng Discord đang mở trên máy tính!\nVui lòng mở phần mềm Discord rồi bấm "Kiểm tra lại" trước khi vào thành phố WAVE ROLEPLAY.',
+            'Không phát hiện ứng dụng Discord đang mở trên máy tính!\nVui lòng mở phần mềm Discord rồi bấm "Quét lại" trước khi vào thành phố WAVE ROLEPLAY.',
           count: 0,
           total: 0,
           cancelable: false,
@@ -436,8 +444,8 @@ export function App() {
     <div className="relative w-full h-full smoke-backdrop flex flex-col overflow-hidden">
       <BlueDotField />
 
-      {/* Top Navigation Bar — Sharp Architectural Header */}
-      <header className="relative z-20 smoke-bar flex items-center justify-between gap-4 px-8 h-[68px] border-b">
+      {/* Top Navigation Bar — Sharp Architectural Header (safe top offset below FPS telemetry bar) */}
+      <header className="relative z-20 smoke-bar flex items-center justify-between gap-4 px-8 pt-6 pb-2 min-h-[82px] border-b">
         {/* Brand Block */}
         <div className="flex items-center gap-3.5">
           <WaveEmblem className="w-10 h-10" />
@@ -924,8 +932,8 @@ export function App() {
         )}
       </main>
 
-      {/* Clean Minimal Footer — Zero raw server IPs */}
-      <footer className="relative z-20 smoke-bar px-8 py-3 border-t flex items-center justify-between text-[11px] font-mono uppercase tracking-[0.2em] text-slate-400">
+      {/* Clean Minimal Footer — Zero raw server IPs, safe right padding from Ver watermark */}
+      <footer className="relative z-20 smoke-bar pl-8 pr-40 py-3 border-t flex items-center justify-between text-[11px] font-mono uppercase tracking-[0.2em] text-slate-400">
         <span className="text-slate-300">
           <span className="text-cobalt-400 font-semibold">WAVE ROLEPLAY</span> • OFFICIAL CLIENT
         </span>
