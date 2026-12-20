@@ -10,6 +10,8 @@ import {
   Server,
   ShieldAlert,
   UserCheck,
+  UserX,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { WaveEmblem } from './Icons';
@@ -31,8 +33,9 @@ interface ParsedField {
 }
 
 interface ParsedNotice {
-  kind: 'ban' | 'kick' | 'error';
+  kind: 'ban' | 'kick' | 'timeout' | 'error';
   heading: string;
+  subtitle: string;
   reason: string | null;
   banId: string | null;
   expires: string | null;
@@ -42,10 +45,18 @@ interface ParsedNotice {
   plainFallback: string;
 }
 
-function parseServerNotice(rawInput: string): ParsedNotice {
-  const cleanedPrefix = (rawInput || '')
-    .replace(/^\s*Connection rejected by server:\s*/i, '')
+function stripMarkdownNoise(text: string): string {
+  return text
+    .replace(/^\[md\]\s*/i, '')
+    .replace(/\[([^\]]+)\]\(cfx\.re:\/\/[^)]+\)/gi, '')
+    .replace(/^\s*---+\s*$/gm, '')
     .trim();
+}
+
+function parseServerNotice(rawInput: string): ParsedNotice {
+  const cleanedPrefix = stripMarkdownNoise(
+    (rawInput || '').replace(/^\s*Connection rejected by server:\s*/i, '').trim()
+  );
 
   const looksHtml = /<\/?(div|p|h[1-6]|br|strong|b|code|span|img)\b/i.test(cleanedPrefix);
   let heading = '';
@@ -54,7 +65,6 @@ function parseServerNotice(rawInput: string): ParsedNotice {
   if (looksHtml && typeof DOMParser !== 'undefined') {
     try {
       const doc = new DOMParser().parseFromString(cleanedPrefix, 'text/html');
-      // Remove any external FiveM/txAdmin icons or scripts
       doc.querySelectorAll('img, script, style').forEach((el) => el.remove());
 
       const hEl = doc.querySelector('h1, h2, h3');
@@ -63,11 +73,8 @@ function parseServerNotice(rawInput: string): ParsedNotice {
         hEl.remove();
       }
 
-      // Replace <br> with newline markers before reading textContent
       doc.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
-      doc.querySelectorAll('p, div, li').forEach((block) => {
-        block.append('\n');
-      });
+      doc.querySelectorAll('p, div, li').forEach((block) => block.append('\n'));
 
       const bodyText = (doc.body.textContent || '')
         .replace(/\r/g, '')
@@ -79,12 +86,21 @@ function parseServerNotice(rawInput: string): ParsedNotice {
       lines.push(cleanedPrefix.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
     }
   } else {
-    const plainLines = cleanedPrefix
+    const rawLines = cleanedPrefix
       .replace(/\r/g, '')
       .split('\n')
       .map((s) => s.trim())
       .filter(Boolean);
-    lines.push(...plainLines);
+
+    for (const line of rawLines) {
+      if (line.startsWith('#')) {
+        if (!heading) {
+          heading = line.replace(/^#+\s*/, '').trim();
+        }
+        continue;
+      }
+      lines.push(line);
+    }
   }
 
   let reason: string | null = null;
@@ -95,7 +111,14 @@ function parseServerNotice(rawInput: string): ParsedNotice {
   const notes: string[] = [];
 
   for (const line of lines) {
-    const kv = line.match(/^([^:]{2,40}):\s*(.+)$/);
+    // Match "[txAdmin] You have been kicked: <reason>" or "You have been kicked: <reason>"
+    const kickMatch = line.match(/(?:you have been kicked|kicked from this server|bị kick)[:\s-]+(.+)/i);
+    if (kickMatch && kickMatch[1]) {
+      reason = kickMatch[1].replace(/\.$/, '').trim();
+      continue;
+    }
+
+    const kv = line.match(/^([^:]{2,42}):\s*(.+)$/);
     if (kv) {
       const rawKey = kv[1].trim();
       const val = kv[2].trim();
@@ -131,22 +154,45 @@ function parseServerNotice(rawInput: string): ParsedNotice {
     Boolean(banId) ||
     fullLower.includes('bị khóa') ||
     fullLower.includes('ban reason');
-  const isKick = !isBan && (fullLower.includes('kicked') || fullLower.includes('bị đuổi'));
+  const isKick =
+    !isBan &&
+    (fullLower.includes('kicked') ||
+      fullLower.includes('disconnected by server') ||
+      fullLower.includes('bị đuổi') ||
+      fullLower.includes('bị kick'));
+  const isTimeout =
+    !isBan &&
+    !isKick &&
+    (fullLower.includes('timed out') ||
+      fullLower.includes('timeout') ||
+      fullLower.includes('connection lost') ||
+      fullLower.includes('failed to connect'));
 
   let finalHeading = heading;
+  let subtitle = 'Vui lòng kiểm tra thông tin chi tiết bên dưới.';
+
   if (isBan) {
     finalHeading = fullLower.includes('permanently')
       ? 'TÀI KHOẢN ĐÃ BỊ KHÓA VĨNH VIỄN'
       : 'TÀI KHOẢN ĐANG BỊ TẠM KHÓA (BANNED)';
+    subtitle = 'Quyền truy cập vào máy chủ WAVE ROLEPLAY hiện đang bị hạn chế.';
   } else if (isKick) {
-    finalHeading = 'BẠN ĐÃ BỊ NGẮT KẾT NỐI KHỎI THÀNH PHỐ';
+    finalHeading = 'BẠN ĐÃ BỊ KICK KHỎI THÀNH PHỐ';
+    subtitle = 'Quản trị viên hoặc hệ thống máy chủ đã ngắt kết nối phiên chơi của bạn.';
+  } else if (isTimeout) {
+    finalHeading = 'MẤT KẾT NỐI TỚI MÁY CHỦ (TIMED OUT)';
+    subtitle = 'Đường truyền tới máy chủ WAVE ROLEPLAY bị gián đoạn hoặc server đang khởi động lại.';
+  } else if (fullLower.includes('crash') || fullLower.includes('exception')) {
+    finalHeading = 'PHÁT HIỆN SỰ CỐ / CRASH GAME';
+    subtitle = 'Phiên chơi vừa gặp lỗi đột ngột và đã quay về sảnh chính.';
   } else if (!finalHeading) {
     finalHeading = 'KẾT NỐI KHÔNG THÀNH CÔNG';
   }
 
   return {
-    kind: isBan ? 'ban' : isKick ? 'kick' : 'error',
+    kind: isBan ? 'ban' : isKick ? 'kick' : isTimeout ? 'timeout' : 'error',
     heading: finalHeading,
+    subtitle,
     reason,
     banId,
     expires:
@@ -155,7 +201,8 @@ function parseServerNotice(rawInput: string): ParsedNotice {
     date,
     extraFields,
     notes,
-    plainFallback: lines.join('\n') || cleanedPrefix || 'Không thể kết nối tới máy chủ WAVE ROLEPLAY.',
+    plainFallback:
+      lines.join('\n') || cleanedPrefix || 'Không thể kết nối tới máy chủ WAVE ROLEPLAY.',
   };
 }
 
@@ -179,7 +226,22 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
       ? Math.min(100, Math.max(6, Math.round((state.count / state.total) * 100)))
       : 35;
 
-  const isBanNotice = (state.phase === 'failed' || state.phase === 'warning') && parsed.kind === 'ban';
+  const isAlertPhase = state.phase === 'failed' || state.phase === 'warning';
+  const topBorderClass =
+    isAlertPhase && parsed.kind === 'ban'
+      ? 'border-t-rose-600'
+      : isAlertPhase && (parsed.kind === 'kick' || parsed.kind === 'timeout')
+        ? 'border-t-amber-500'
+        : 'border-t-cobalt-700';
+
+  const headerTag =
+    isAlertPhase && parsed.kind === 'ban'
+      ? 'WAVE ROLEPLAY • THÔNG BÁO XỬ PHẠT (BAN)'
+      : isAlertPhase && parsed.kind === 'kick'
+        ? 'WAVE ROLEPLAY • THÔNG BÁO KICK'
+        : isAlertPhase && parsed.kind === 'timeout'
+          ? 'WAVE ROLEPLAY • MẤT KẾT NỐI'
+          : 'WAVE ROLEPLAY • KẾT NỐI MÁY CHỦ';
 
   return (
     <div
@@ -188,9 +250,7 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
       aria-modal="true"
     >
       <div
-        className={`smoke-glass tactical-corners relative w-full max-w-xl p-7 border-t-2 overflow-hidden ${
-          isBanNotice ? 'border-t-rose-600' : 'border-t-cobalt-700'
-        }`}
+        className={`smoke-glass tactical-corners relative w-full max-w-xl p-7 border-t-2 overflow-hidden ${topBorderClass}`}
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-4 pb-5 border-b border-white/10">
@@ -199,10 +259,14 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
             <div className="min-w-0">
               <p
                 className={`text-[10px] font-mono uppercase tracking-[0.22em] ${
-                  isBanNotice ? 'text-rose-400' : 'text-cobalt-400'
+                  isAlertPhase && parsed.kind === 'ban'
+                    ? 'text-rose-400'
+                    : isAlertPhase && (parsed.kind === 'kick' || parsed.kind === 'timeout')
+                      ? 'text-amber-400'
+                      : 'text-cobalt-400'
                 }`}
               >
-                {isBanNotice ? 'WAVE ROLEPLAY • THÔNG BÁO XỬ PHẠT' : 'WAVE ROLEPLAY • KẾT NỐI MÁY CHỦ'}
+                {headerTag}
               </p>
               <h2 className="font-display text-xl tracking-wide text-white truncate">
                 {state.serverName || 'WAVE ROLEPLAY'}
@@ -258,12 +322,11 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
           </div>
         )}
 
-        {/* Structured Ban / Kick / Connection Failed UI */}
-        {(state.phase === 'failed' || state.phase === 'warning') && (
+        {/* Structured Ban / Kick / Timeout / Error Notice */}
+        {isAlertPhase && (
           <div className="py-6 space-y-5">
-            {parsed.kind === 'ban' ? (
+            {parsed.kind === 'ban' && (
               <div className="space-y-4">
-                {/* Ban Alert Banner */}
                 <div className="flex items-center gap-3.5 bg-rose-950/45 border border-rose-500/40 border-l-2 border-l-rose-500 p-4">
                   <div className="w-10 h-10 bg-rose-500/20 border border-rose-500/45 flex items-center justify-center text-rose-400 shrink-0">
                     <Ban className="w-5 h-5" />
@@ -272,13 +335,10 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
                     <h3 className="font-display text-sm tracking-[0.08em] text-rose-300">
                       {parsed.heading}
                     </h3>
-                    <p className="text-xs text-slate-300 mt-0.5">
-                      Quyền truy cập vào máy chủ WAVE ROLEPLAY hiện đang bị hạn chế.
-                    </p>
+                    <p className="text-xs text-slate-300 mt-0.5">{parsed.subtitle}</p>
                   </div>
                 </div>
 
-                {/* Prominent Ban Reason */}
                 {parsed.reason && (
                   <div className="smoke-glass-dark border-l-2 border-l-rose-500 p-4">
                     <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-rose-400 mb-1.5">
@@ -290,7 +350,6 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
                   </div>
                 )}
 
-                {/* Metadata Grid: Ban ID / Duration / Date */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {parsed.banId && (
                     <div className="smoke-glass-dark p-3.5 flex items-center gap-3">
@@ -342,14 +401,71 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
                   ))}
                 </div>
 
-                {/* Appeal Note */}
                 {parsed.notes.length > 0 && (
                   <div className="bg-cobalt-950/40 border border-cobalt-600/35 px-4 py-3 text-xs text-slate-300 leading-relaxed break-words">
                     {parsed.notes.join(' • ')}
                   </div>
                 )}
               </div>
-            ) : (
+            )}
+
+            {parsed.kind === 'kick' && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-3.5 bg-amber-950/40 border border-amber-500/40 border-l-2 border-l-amber-500 p-4">
+                  <div className="w-10 h-10 bg-amber-500/20 border border-amber-500/45 flex items-center justify-center text-amber-400 shrink-0">
+                    <UserX className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm tracking-[0.08em] text-amber-300">
+                      {parsed.heading}
+                    </h3>
+                    <p className="text-xs text-slate-300 mt-0.5">{parsed.subtitle}</p>
+                  </div>
+                </div>
+
+                <div className="smoke-glass-dark border-l-2 border-l-amber-500 p-4">
+                  <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-amber-400 mb-1.5">
+                    LÝ DO BỊ KICK
+                  </p>
+                  <p className="text-base font-semibold text-white break-words leading-snug">
+                    {parsed.reason || parsed.plainFallback}
+                  </p>
+                </div>
+
+                {parsed.notes.length > 0 && parsed.reason && (
+                  <div className="bg-smoke-900/70 border border-white/10 px-4 py-3 text-xs text-slate-300 break-words">
+                    {parsed.notes.join(' • ')}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {parsed.kind === 'timeout' && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-3.5 bg-amber-950/35 border border-amber-500/35 border-l-2 border-l-amber-500 p-4">
+                  <div className="w-10 h-10 bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 shrink-0">
+                    <WifiOff className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm tracking-[0.08em] text-amber-300">
+                      {parsed.heading}
+                    </h3>
+                    <p className="text-xs text-slate-300 mt-0.5">{parsed.subtitle}</p>
+                  </div>
+                </div>
+
+                <div className="smoke-glass-dark border-l-2 border-l-cobalt-600 p-4">
+                  <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-cobalt-400 mb-1.5">
+                    CHI TIẾT LỖI KẾT NỐI
+                  </p>
+                  <p className="text-sm text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
+                    {parsed.plainFallback}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {parsed.kind === 'error' && (
               <>
                 <div className="flex items-start gap-3.5 bg-rose-950/35 border border-rose-500/35 border-l-2 border-l-rose-500 p-4 overflow-hidden">
                   <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
@@ -396,14 +512,14 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
               >
                 Đóng
               </button>
-              {state.phase === 'failed' && parsed.kind !== 'ban' && (
+              {parsed.kind !== 'ban' && (
                 <button
                   type="button"
                   onClick={onRetry}
                   className="cobalt-cta px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-white flex items-center gap-2 cursor-pointer"
                 >
                   <RefreshCw className="w-4 h-4" />
-                  Thử kết nối lại
+                  Vào lại thành phố
                 </button>
               )}
             </div>

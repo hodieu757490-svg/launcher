@@ -38,6 +38,7 @@ import {
   launchReplayEditor,
   launchStoryMode,
   openExternalUrl,
+  requestPendingWarning,
   syncPlayerNickname,
   WarningMessagePayload,
 } from './lib/cfx';
@@ -86,9 +87,20 @@ export function App() {
     }, 4200);
   }, []);
 
-  // 1. Initialize CitizenFX Native Bridge immediately
+  // 1. Initialize CitizenFX Native Bridge + poll `loadWarning` so in-game kicks, bans, timeouts & crashes always surface immediately
   useEffect(() => {
     initWaveNativeBridge();
+
+    const flushWarning = () => requestPendingWarning();
+    window.addEventListener('focus', flushWarning);
+    document.addEventListener('visibilitychange', flushWarning);
+    const warnTimer = window.setInterval(flushWarning, 1500);
+
+    return () => {
+      window.removeEventListener('focus', flushWarning);
+      document.removeEventListener('visibilitychange', flushWarning);
+      window.clearInterval(warnTimer);
+    };
   }, []);
 
   // 2. Listen to CitizenFX NUI connection events

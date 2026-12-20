@@ -46,13 +46,17 @@ export function invokeNativeSafe(name: string, payload = ''): void {
 }
 
 /**
- * Must be called immediately on UI mount so CitizenFX displays the fullscreen mpMenu.
- * NOTE: Do NOT call backfillEnable unless handling backfillDone, otherwise NetLibrary
- * pauses at "Requesting server permissions..." waiting for backfillDone!
+ * Must be called immediately on UI mount so CitizenFX displays the fullscreen mpMenu
+ * and flushes any pending kick/ban/timeout/crash warningMessage via `loadWarning`.
  */
 export function initWaveNativeBridge(): void {
   invokeNativeSafe('getMinModeInfo', '');
   invokeNativeSafe('getConvars', '');
+  invokeNativeSafe('loadWarning', '');
+}
+
+export function requestPendingWarning(): void {
+  invokeNativeSafe('loadWarning', '');
 }
 
 export function acknowledgeBackfill(): void {
