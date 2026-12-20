@@ -2,22 +2,18 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
-  Cpu,
+  Database,
   Film,
   Gamepad2,
-  Globe,
-  KeyRound,
   LogOut,
   Newspaper,
   Play,
   Power,
   RefreshCw,
-  Server as ServerIcon,
   Settings,
   ShieldCheck,
-  Sparkles,
+  UserCheck,
   Users,
-  Wifi,
 } from 'lucide-react';
 import {
   AuthResponse,
@@ -45,26 +41,23 @@ import {
   syncPlayerNickname,
   WarningMessagePayload,
 } from './lib/cfx';
+import { BlueDotField } from './components/BlueDotField';
 import { ConnectionModalState, ConnectionOverlay } from './components/ConnectionOverlay';
 import { DiscordAuthGate } from './components/DiscordAuthGate';
-import { DiscordIcon, OceanWaveDecor, WaveEmblem } from './components/Icons';
+import { DiscordIcon, WaveEmblem } from './components/Icons';
 
 const STORAGE_TOKEN = 'wave_client_jwt';
-const STORAGE_BACKEND = 'wave_client_backend_url';
 const STORAGE_NICK = 'wave_client_nickname';
 
 type ActiveTab = 'play' | 'settings';
 
 export function App() {
-  const [backendUrl, setBackendUrl] = useState<string>(
-    () => localStorage.getItem(STORAGE_BACKEND) || DEFAULT_BACKEND_URL
-  );
-  const [backendDraft, setBackendDraft] = useState<string>(
-    () => localStorage.getItem(STORAGE_BACKEND) || DEFAULT_BACKEND_URL
-  );
+  const backendUrl = DEFAULT_BACKEND_URL;
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(STORAGE_TOKEN));
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [bootstrapping, setBootstrapping] = useState<boolean>(Boolean(localStorage.getItem(STORAGE_TOKEN)));
+  const [bootstrapping, setBootstrapping] = useState<boolean>(
+    Boolean(localStorage.getItem(STORAGE_TOKEN))
+  );
 
   const [tab, setTab] = useState<ActiveTab>('play');
   const [servers, setServers] = useState<ServerInfo[]>([]);
@@ -72,7 +65,6 @@ export function App() {
   const [loadingData, setLoadingData] = useState(false);
   const [checkingRole, setCheckingRole] = useState(false);
   const [launching, setLaunching] = useState(false);
-  const [directAddress, setDirectAddress] = useState('');
   const [nickname, setNickname] = useState<string>(() => localStorage.getItem(STORAGE_NICK) || '');
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
@@ -91,26 +83,30 @@ export function App() {
     setToast({ kind, text });
     window.setTimeout(() => {
       setToast((curr) => (curr?.text === text ? null : curr));
-    }, 4500);
+    }, 4200);
   }, []);
 
-  // 1. Initialize CitizenFX Native Bridge immediately so WaveClient displays fullscreen UI
+  // 1. Initialize CitizenFX Native Bridge immediately
   useEffect(() => {
     initWaveNativeBridge();
   }, []);
 
-  // 2. Listen to CitizenFX NUI connection events (completely replacing default FiveM popups)
+  // 2. Listen to CitizenFX NUI connection events
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const msg = event.data;
       if (!msg || typeof msg !== 'object') return;
 
       switch (msg.type) {
+        case 'backfillServerInfo': {
+          acknowledgeBackfill();
+          break;
+        }
         case 'connecting': {
           setConnModal({
             phase: 'connecting',
             serverName: primaryServer?.name || 'WAVE ROLEPLAY',
-            message: 'Đang bắt tay với máy chủ WAVE ROLEPLAY...',
+            message: 'Đang kết nối tới máy chủ WAVE ROLEPLAY...',
             count: 1,
             total: 10,
             cancelable: true,
@@ -127,10 +123,6 @@ export function App() {
             total: typeof data.total === 'number' ? data.total : prev.total,
             cancelable: data.cancelable ?? true,
           }));
-          break;
-        }
-        case 'backfillServerInfo': {
-          acknowledgeBackfill();
           break;
         }
         case 'connectFailed': {
@@ -229,7 +221,7 @@ export function App() {
     };
   }, [backendUrl, token]);
 
-  // 4. Fetch live server status & news periodically
+  // 4. Poll live server status & news
   const refreshDashboard = useCallback(async () => {
     setLoadingData(true);
     try {
@@ -240,7 +232,7 @@ export function App() {
       setServers(srvList);
       setNews(newsList);
     } catch {
-      // Backend might be restarting temporarily
+      // ignore temporary outage
     } finally {
       setLoadingData(false);
     }
@@ -283,7 +275,7 @@ export function App() {
           ? 'ok'
           : 'err',
         updated.whitelist_status === 'approved' || updated.whitelist_status === 'role_not_configured'
-          ? 'Đã đồng bộ Role Whitelist — sẵn sàng vào thành phố!'
+          ? 'Tài khoản đã đồng bộ Role Whitelist — sẵn sàng vào thành phố!'
           : 'Tài khoản Discord chưa có Role Whitelist trong máy chủ WAVE ROLEPLAY.'
       );
     } catch (err) {
@@ -304,11 +296,11 @@ export function App() {
       const finalNick = nickname.trim() || user.discord_username || user.username;
       syncPlayerNickname(finalNick);
 
-      const connectAddr = directAddress.trim() || ticketRes.connect_address || '127.0.0.1:30120';
+      const connectAddr = ticketRes.connect_address || '127.0.0.1:30120';
       setConnModal({
         phase: 'connecting',
         serverName: ticketRes.server_name || 'WAVE ROLEPLAY',
-        message: `Đã cấp vé Ed25519 hợp lệ — đang kết nối tới ${connectAddr}...`,
+        message: 'Đã xác thực tài khoản — đang kết nối vào thành phố WAVE ROLEPLAY...',
         count: 2,
         total: 10,
         cancelable: true,
@@ -316,7 +308,7 @@ export function App() {
 
       connectToWaveServer(connectAddr);
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Không thể xin vé vào game';
+      const message = err instanceof Error ? err.message : 'Không thể kết nối vào thành phố';
       setConnModal({
         phase: 'failed',
         serverName: primaryServer?.name || 'WAVE ROLEPLAY',
@@ -330,24 +322,24 @@ export function App() {
     }
   };
 
-  const handleSaveSettings = () => {
-    const cleanUrl = backendDraft.trim().replace(/\/$/, '') || DEFAULT_BACKEND_URL;
-    localStorage.setItem(STORAGE_BACKEND, cleanUrl);
-    setBackendUrl(cleanUrl);
+  const handleSaveNickname = () => {
     const cleanNick = nickname.trim();
-    if (cleanNick) {
-      localStorage.setItem(STORAGE_NICK, cleanNick);
-      syncPlayerNickname(cleanNick);
+    if (!cleanNick) {
+      showToast('err', 'Vui lòng nhập tên hiển thị hợp lệ.');
+      return;
     }
-    showToast('ok', 'Đã lưu cài đặt WAVE ROLEPLAY!');
+    localStorage.setItem(STORAGE_NICK, cleanNick);
+    syncPlayerNickname(cleanNick);
+    showToast('ok', `Đã lưu tên hiển thị: ${cleanNick}`);
   };
 
   if (bootstrapping) {
     return (
-      <div className="w-full h-full wave-backdrop flex flex-col items-center justify-center gap-4">
-        <WaveEmblem className="w-16 h-16" />
-        <p className="font-mono text-xs uppercase tracking-[0.25em] text-sky-300">
-          ĐANG KHỞI TẠO WAVE ROLEPLAY CLIENT...
+      <div className="relative w-full h-full smoke-backdrop flex flex-col items-center justify-center gap-4 overflow-hidden">
+        <BlueDotField />
+        <WaveEmblem className="relative z-10 w-16 h-16" />
+        <p className="relative z-10 font-mono text-xs uppercase tracking-[0.28em] text-cobalt-400">
+          ĐANG KHỞI TẠO WAVE ROLEPLAY...
         </p>
       </div>
     );
@@ -363,87 +355,84 @@ export function App() {
   const displayName = user.discord_username || user.username;
 
   return (
-    <div className="relative w-full h-full wave-backdrop flex flex-col overflow-hidden">
-      <div className="wave-grid pointer-events-none absolute inset-0" />
-      <OceanWaveDecor />
+    <div className="relative w-full h-full smoke-backdrop flex flex-col overflow-hidden">
+      <BlueDotField />
 
-      {/* Top Navigation Bar */}
-      <header className="relative z-20 flex items-center justify-between gap-4 px-7 py-4 border-b border-sky-400/15 bg-[#040812]/70 backdrop-blur-xl">
-        {/* Brand */}
+      {/* Top Navigation Bar — Sharp Architectural Header */}
+      <header className="relative z-20 smoke-bar flex items-center justify-between gap-4 px-8 h-[68px] border-b">
+        {/* Brand Block */}
         <div className="flex items-center gap-3.5">
-          <WaveEmblem className="w-11 h-11" />
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="font-display text-xl tracking-wider text-white">
+          <WaveEmblem className="w-10 h-10" />
+          <div className="border-l-2 border-cobalt-700 pl-3.5">
+            <div className="flex items-center gap-2.5">
+              <span className="font-display text-lg tracking-[0.12em] text-white leading-none">
                 WAVE ROLEPLAY
               </span>
-              <span className="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/30 text-[10px] font-mono uppercase tracking-widest text-sky-300">
+              <span className="px-2 py-0.5 bg-cobalt-700/25 border border-cobalt-600/50 text-[10px] font-mono uppercase tracking-[0.18em] text-cobalt-400">
                 OFFICIAL
               </span>
             </div>
-            <p className="text-[11px] font-mono uppercase tracking-[0.2em] text-slate-400">
-              CUSTOM GTA V RP CLIENT • NO FIVEM REQUIRED
+            <p className="mt-1 text-[10px] font-mono uppercase tracking-[0.24em] text-slate-400">
+              GTA V ROLEPLAY CLIENT
             </p>
           </div>
         </div>
 
-        {/* Center Tabs */}
-        <nav className="flex items-center gap-1.5 p-1 rounded-2xl bg-[#071124]/90 border border-sky-400/15">
+        {/* Center Sharp Underline Tabs */}
+        <nav className="flex items-stretch h-full">
           <button
             type="button"
             onClick={() => setTab('play')}
-            className={`px-5 py-2 rounded-xl text-sm font-semibold flex items-center gap-2 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 ${
+            className={`px-6 h-full text-xs font-semibold uppercase tracking-[0.18em] flex items-center gap-2 border-b-2 transition cursor-pointer focus:outline-none ${
               tab === 'play'
-                ? 'bg-sky-500/20 text-sky-200 border border-sky-400/35 shadow-glow'
-                : 'text-slate-400 hover:text-white border border-transparent'
+                ? 'border-cobalt-600 text-white bg-cobalt-700/15'
+                : 'border-transparent text-slate-400 hover:text-slate-100 hover:bg-white/[0.03]'
             }`}
           >
-            <Gamepad2 className="w-4 h-4" />
+            <Gamepad2 className="w-4 h-4 text-cobalt-400" />
             Thành phố
           </button>
           <button
             type="button"
             onClick={() => setTab('settings')}
-            className={`px-5 py-2 rounded-xl text-sm font-semibold flex items-center gap-2 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400 ${
+            className={`px-6 h-full text-xs font-semibold uppercase tracking-[0.18em] flex items-center gap-2 border-b-2 transition cursor-pointer focus:outline-none ${
               tab === 'settings'
-                ? 'bg-sky-500/20 text-sky-200 border border-sky-400/35 shadow-glow'
-                : 'text-slate-400 hover:text-white border border-transparent'
+                ? 'border-cobalt-600 text-white bg-cobalt-700/15'
+                : 'border-transparent text-slate-400 hover:text-slate-100 hover:bg-white/[0.03]'
             }`}
           >
-            <Settings className="w-4 h-4" />
+            <Settings className="w-4 h-4 text-cobalt-400" />
             Cài đặt
           </button>
         </nav>
 
-        {/* Right Profile & Exit */}
+        {/* Right Discord Identity + Exit */}
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-3 pl-2.5 pr-3 py-1.5 rounded-2xl bg-[#071124]/90 border border-sky-400/20">
+          <div className="flex items-center gap-3 pl-2 pr-2.5 py-1.5 smoke-glass-dark">
             {user.discord_avatar ? (
               <img
                 src={user.discord_avatar}
                 alt={displayName}
-                className="w-9 h-9 rounded-xl object-cover ring-1 ring-sky-400/50"
+                className="w-8 h-8 object-cover border border-cobalt-600/50"
               />
             ) : (
-              <div className="w-9 h-9 rounded-xl bg-sky-500/20 flex items-center justify-center text-sky-300">
-                <DiscordIcon className="w-5 h-5" />
+              <div className="w-8 h-8 bg-cobalt-900/50 border border-cobalt-600/40 flex items-center justify-center text-cobalt-400">
+                <DiscordIcon className="w-4 h-4" />
               </div>
             )}
             <div className="leading-tight pr-1">
-              <p className="text-sm font-semibold text-white max-w-[140px] truncate">
+              <p className="text-xs font-semibold text-white max-w-[140px] truncate">
                 {displayName}
               </p>
               <p
-                className={`text-[10px] font-mono uppercase tracking-wider flex items-center gap-1 ${
+                className={`text-[10px] font-mono uppercase tracking-wider flex items-center gap-1.5 mt-0.5 ${
                   roleReady ? 'text-emerald-400' : 'text-amber-400'
                 }`}
               >
                 <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    roleReady ? 'bg-emerald-400' : 'bg-amber-400'
-                  }`}
+                  className={`w-1.5 h-1.5 ${roleReady ? 'bg-emerald-400' : 'bg-amber-400'}`}
                 />
-                {roleReady ? 'DISCORD OK' : 'CHƯA CÓ ROLE'}
+                {roleReady ? 'WHITELIST OK' : 'CHƯA CÓ ROLE'}
               </p>
             </div>
             <button
@@ -451,9 +440,9 @@ export function App() {
               onClick={handleLogout}
               title="Đổi tài khoản Discord"
               aria-label="Đổi tài khoản Discord"
-              className="p-2 rounded-xl text-slate-400 hover:text-sky-200 hover:bg-sky-500/15 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400"
+              className="p-1.5 border border-transparent text-slate-400 hover:text-white hover:border-cobalt-600/50 hover:bg-cobalt-700/20 transition cursor-pointer"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5" />
             </button>
           </div>
 
@@ -461,22 +450,22 @@ export function App() {
             type="button"
             onClick={exitWaveClient}
             title="Thoát Game"
-            className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl border border-rose-500/30 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20 hover:border-rose-400/50 text-xs font-semibold uppercase tracking-wider transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-rose-400"
+            className="flex items-center gap-2 px-4 py-2.5 border border-rose-500/35 bg-rose-950/30 text-rose-200 hover:bg-rose-900/45 hover:border-rose-400/60 text-xs font-semibold uppercase tracking-widest transition cursor-pointer"
           >
-            <Power className="w-4 h-4" />
+            <Power className="w-3.5 h-3.5" />
             Thoát
           </button>
         </div>
       </header>
 
-      {/* Toast Notification */}
+      {/* Sharp Toast Notification */}
       {toast && (
-        <div className="fixed top-20 right-7 z-40 animate-enter">
+        <div className="fixed top-20 right-8 z-40 animate-enter">
           <div
-            className={`flex items-center gap-2.5 px-4 py-3 rounded-xl border backdrop-blur-xl text-sm font-medium shadow-panel ${
+            className={`flex items-center gap-2.5 px-4 py-3 border border-l-2 backdrop-blur-xl text-xs font-medium shadow-panel ${
               toast.kind === 'ok'
-                ? 'bg-emerald-950/90 border-emerald-400/40 text-emerald-200'
-                : 'bg-rose-950/90 border-rose-400/40 text-rose-200'
+                ? 'bg-smoke-900/95 border-white/10 border-l-emerald-500 text-emerald-200'
+                : 'bg-smoke-900/95 border-white/10 border-l-rose-500 text-rose-200'
             }`}
           >
             {toast.kind === 'ok' ? (
@@ -489,176 +478,162 @@ export function App() {
         </div>
       )}
 
-      {/* Main Content Workspace */}
-      <main className="relative z-10 flex-1 min-h-0 px-7 py-6 overflow-hidden">
+      {/* Main Content Grid */}
+      <main className="relative z-10 flex-1 min-h-0 px-8 py-7 overflow-hidden">
         {tab === 'play' ? (
           <div className="h-full max-w-[1440px] mx-auto grid grid-cols-12 gap-6">
-            {/* Left Primary Column — Server Showcase Hero */}
-            <section className="col-span-12 lg:col-span-8 flex flex-col gap-5 min-h-0 animate-enter">
-              <div className="wave-glass relative flex-1 rounded-3xl p-8 flex flex-col justify-between overflow-hidden">
-                {/* Ambient corner accent */}
-                <div className="pointer-events-none absolute -top-24 -right-24 w-72 h-72 rounded-full bg-sky-500/15 blur-3xl" />
-
-                {/* Top Server Telemetry */}
-                <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <span
-                      className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-mono font-semibold uppercase tracking-widest border ${
-                        serverOnline
-                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300'
-                          : 'bg-rose-500/15 border-rose-400/40 text-rose-300'
-                      }`}
-                    >
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          serverOnline ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
-                        }`}
-                      />
-                      {serverOnline ? 'ONLINE' : 'OFFLINE'}
-                    </span>
-
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sky-500/10 border border-sky-400/20 text-xs font-mono text-sky-300">
-                      <KeyRound className="w-3.5 h-3.5" />
-                      ED25519 TICKET
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2.5 px-4 py-1.5 rounded-full bg-[#040a18]/85 border border-sky-400/20 font-mono text-sm">
-                    <Users className="w-4 h-4 text-sky-400" />
-                    <span className="text-white font-semibold">
-                      {primaryServer?.current_players ?? 0}
-                    </span>
-                    <span className="text-slate-500">/</span>
-                    <span className="text-slate-300">{primaryServer?.max_players ?? 128}</span>
-                    <span className="text-xs text-slate-400 ml-1">NGƯỜI CHƠI</span>
-                  </div>
-                </div>
-
-                {/* Center Hero Headline */}
-                <div className="relative z-10 my-auto py-5">
-                  <p className="inline-flex items-center gap-2 text-xs font-mono uppercase tracking-[0.26em] text-sky-400 mb-2.5">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    OFFICIAL GTA V ROLEPLAY SERVER
-                  </p>
-                  <h1 className="font-display text-4xl xl:text-6xl tracking-wide text-white leading-none">
-                    {primaryServer?.name || 'WAVE ROLEPLAY'}
-                  </h1>
-                  <p className="mt-3.5 text-base text-slate-300 max-w-2xl leading-relaxed">
-                    {primaryServer?.description ||
-                      'Thành phố nhập vai chuẩn thế hệ mới — vận hành trực tiếp trên WaveClient Custom & Wave Rust/WASM Runtime.'}
-                  </p>
-
-                  <div className="mt-5 flex flex-wrap gap-2">
-                    {(primaryServer?.tags?.length
-                      ? primaryServer.tags
-                      : ['Roleplay', 'Qbox', 'Vietnam', 'Custom Client']
-                    ).map((tag) => (
-                      <span
-                        key={tag}
-                        className="px-3 py-1 rounded-lg bg-sky-500/10 border border-sky-400/20 text-xs font-mono text-sky-200"
-                      >
-                        #{tag}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Whitelist Status + Play Action */}
-                <div className="relative z-10 space-y-4">
-                  <div
-                    className={`flex items-center justify-between gap-4 px-4 py-3.5 rounded-2xl border ${
-                      roleReady
-                        ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-200'
-                        : 'bg-amber-500/10 border-amber-400/35 text-amber-200'
+            {/* Left Primary Column — Server Showcase Command Deck */}
+            <section className="col-span-12 lg:col-span-8 smoke-glass tactical-corners border-t-2 border-t-cobalt-700 p-8 flex flex-col justify-between min-h-0 animate-enter">
+              {/* Top Telemetry Row */}
+              <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-white/10">
+                <div className="flex items-center gap-3">
+                  <span
+                    className={`inline-flex items-center gap-2 px-3.5 py-1.5 text-[11px] font-mono font-semibold uppercase tracking-[0.2em] border ${
+                      serverOnline
+                        ? 'bg-emerald-950/50 border-emerald-500/45 text-emerald-300'
+                        : 'bg-rose-950/50 border-rose-500/45 text-rose-300'
                     }`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {roleReady ? (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                      ) : (
-                        <AlertCircle className="w-5 h-5 text-amber-400 shrink-0" />
-                      )}
-                      <p className="text-sm font-medium truncate">
-                        {roleReady
-                          ? `Tài khoản Discord (${displayName}) đã sẵn sàng vào thành phố WAVE ROLEPLAY`
-                          : user.whitelist_status === 'not_in_guild'
-                            ? 'Bạn chưa tham gia máy chủ Discord WAVE ROLEPLAY để nhận Role Whitelist.'
-                            : 'Tài khoản Discord của bạn chưa có Role Whitelist trong máy chủ WAVE ROLEPLAY.'}
-                      </p>
-                    </div>
+                    <span
+                      className={`w-2 h-2 ${
+                        serverOnline ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
+                      }`}
+                    />
+                    {serverOnline ? 'ONLINE' : 'OFFLINE'}
+                  </span>
 
-                    <button
-                      type="button"
-                      onClick={handleRefreshRole}
-                      disabled={checkingRole}
-                      className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-semibold text-sky-200 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 ${checkingRole ? 'animate-spin' : ''}`}
-                      />
-                      Check Role
-                    </button>
-                  </div>
+                  <span className="px-3 py-1.5 bg-cobalt-950/60 border border-cobalt-600/40 text-[11px] font-mono uppercase tracking-[0.18em] text-cobalt-400">
+                    OFFICIAL ROLEPLAY
+                  </span>
+                </div>
 
-                  {/* Primary CTA Row */}
-                  <div className="flex flex-col sm:flex-row items-stretch gap-3.5">
-                    <button
-                      type="button"
-                      disabled={launching || !roleReady}
-                      onClick={handlePlayNow}
-                      className="wave-cta flex-1 py-4 px-8 rounded-2xl font-display text-lg tracking-[0.12em] text-white flex items-center justify-center gap-3 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-sky-300"
-                    >
-                      <Play className="w-5 h-5 fill-current" />
-                      {launching ? 'ĐANG CẤP VÉ & KẾT NỐI...' : 'VÀO THÀNH PHỐ NGAY'}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => openExternalUrl('https://discord.com/app')}
-                      className="px-5 py-4 rounded-2xl border border-sky-400/25 bg-[#071124]/85 hover:bg-sky-500/15 hover:border-sky-400/45 text-sm font-semibold text-sky-200 flex items-center justify-center gap-2.5 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400"
-                    >
-                      <DiscordIcon className="w-5 h-5 text-sky-400" />
-                      Discord Cộng Đồng
-                    </button>
-                  </div>
+                <div className="flex items-center gap-2.5 px-4 py-1.5 smoke-glass-dark font-mono text-sm">
+                  <Users className="w-4 h-4 text-cobalt-400" />
+                  <span className="text-white font-semibold">
+                    {primaryServer?.current_players ?? 0}
+                  </span>
+                  <span className="text-slate-500">/</span>
+                  <span className="text-slate-300">{primaryServer?.max_players ?? 128}</span>
+                  <span className="text-[11px] text-slate-400 ml-1 uppercase tracking-wider">
+                    NGƯỜI CHƠI
+                  </span>
                 </div>
               </div>
 
-              {/* Bottom Feature & Direct Connect Bar */}
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
-                <div className="md:col-span-7 wave-glass-subtle rounded-2xl px-4 py-3 flex items-center gap-3">
-                  <Globe className="w-4 h-4 text-sky-400 shrink-0" />
-                  <input
-                    type="text"
-                    value={directAddress}
-                    onChange={(e) => setDirectAddress(e.target.value)}
-                    placeholder={`Direct Connect (mặc định: ${primaryServer ? `${primaryServer.host}:${primaryServer.port}` : '127.0.0.1:30120'})`}
-                    className="flex-1 bg-transparent text-xs font-mono text-slate-200 placeholder:text-slate-500 focus:outline-none"
-                  />
-                  <span className="shrink-0 px-2.5 py-1 rounded-lg bg-sky-500/12 border border-sky-400/20 text-[10px] font-mono text-sky-300">
-                    WAVE PROTOCOL
+              {/* Center Hero Content */}
+              <div className="my-auto py-6">
+                <div className="flex items-center gap-3 mb-3">
+                  <span className="w-8 h-[2px] bg-cobalt-600" />
+                  <span className="text-[11px] font-mono uppercase tracking-[0.26em] text-cobalt-400">
+                    THÀNH PHỐ NHẬP VAI CHÍNH THỨC
                   </span>
                 </div>
 
-                <div className="md:col-span-5 wave-glass-subtle rounded-2xl px-4 py-3 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <Cpu className="w-4 h-4 text-sky-400" />
-                    <span className="font-mono">Rust / WASM Runtime</span>
+                <h1 className="font-display text-5xl xl:text-6xl tracking-[0.06em] text-white leading-none">
+                  {primaryServer?.name || 'WAVE ROLEPLAY'}
+                </h1>
+
+                <p className="mt-4 text-base text-slate-300 max-w-2xl leading-relaxed">
+                  Trải nghiệm thành phố nhập vai thế hệ mới — đăng nhập trực tiếp bằng Discord, đồng bộ nhân vật tức thì và bảo mật tuyệt đối trên WAVE Client.
+                </p>
+
+                <div className="mt-5 flex flex-wrap gap-2">
+                  {(primaryServer?.tags?.length
+                    ? primaryServer.tags
+                    : ['Roleplay', 'Qbox', 'Vietnam', 'Voice']
+                  ).map((tag) => (
+                    <span
+                      key={tag}
+                      className="px-3 py-1 bg-smoke-900/80 border border-white/10 text-[11px] font-mono uppercase tracking-wider text-slate-300"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              </div>
+
+              {/* Bottom Controls & Highlights */}
+              <div className="space-y-5">
+                {/* Whitelist Role Bar */}
+                <div
+                  className={`flex items-center justify-between gap-4 px-4 py-3.5 border border-l-2 ${
+                    roleReady
+                      ? 'bg-emerald-950/30 border-emerald-500/25 border-l-emerald-500 text-emerald-200'
+                      : 'bg-amber-950/35 border-amber-500/30 border-l-amber-500 text-amber-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    {roleReady ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                    )}
+                    <p className="text-sm font-medium truncate">
+                      {roleReady
+                        ? `Tài khoản Discord (${displayName}) đã sẵn sàng vào thành phố WAVE ROLEPLAY`
+                        : user.whitelist_status === 'not_in_guild'
+                          ? 'Bạn chưa tham gia máy chủ Discord WAVE ROLEPLAY để nhận Role Whitelist.'
+                          : 'Tài khoản Discord của bạn chưa có Role Whitelist trong máy chủ WAVE ROLEPLAY.'}
+                    </p>
                   </div>
-                  <span className="flex items-center gap-1.5 text-emerald-400 font-mono">
-                    <Wifi className="w-3.5 h-3.5" />
-                    READY
-                  </span>
+
+                  <button
+                    type="button"
+                    onClick={handleRefreshRole}
+                    disabled={checkingRole}
+                    className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 bg-smoke-900/90 hover:bg-cobalt-700/25 border border-white/15 hover:border-cobalt-500/60 text-[11px] font-mono uppercase tracking-wider text-slate-200 transition cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${checkingRole ? 'animate-spin' : ''}`} />
+                    Check Role
+                  </button>
+                </div>
+
+                {/* Primary Action Buttons */}
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5">
+                  <button
+                    type="button"
+                    disabled={launching || !roleReady}
+                    onClick={handlePlayNow}
+                    className="cobalt-cta sm:col-span-8 py-4 px-8 font-display text-base tracking-[0.16em] text-white flex items-center justify-center gap-3 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-cobalt-400"
+                  >
+                    <Play className="w-5 h-5 fill-current" />
+                    {launching ? 'ĐANG KẾT NỐI VÀO THÀNH PHỐ...' : 'VÀO THÀNH PHỐ NGAY'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openExternalUrl('https://discord.com/app')}
+                    className="sm:col-span-4 px-5 py-4 border border-white/15 bg-smoke-900/75 hover:bg-cobalt-900/35 hover:border-cobalt-500/60 text-xs font-semibold uppercase tracking-[0.14em] text-slate-100 flex items-center justify-center gap-2.5 transition cursor-pointer"
+                  >
+                    <DiscordIcon className="w-4 h-4 text-cobalt-400" />
+                    Discord Cộng Đồng
+                  </button>
+                </div>
+
+                {/* Clean 3-Column Feature Strip */}
+                <div className="grid grid-cols-3 gap-3 pt-4 border-t border-white/10">
+                  <div className="smoke-glass-dark px-3.5 py-2.5 flex items-center gap-2.5">
+                    <UserCheck className="w-4 h-4 text-cobalt-400 shrink-0" />
+                    <span className="text-xs text-slate-300 truncate">Xác thực Discord 1 chạm</span>
+                  </div>
+                  <div className="smoke-glass-dark px-3.5 py-2.5 flex items-center gap-2.5">
+                    <Database className="w-4 h-4 text-cobalt-400 shrink-0" />
+                    <span className="text-xs text-slate-300 truncate">Đồng bộ nhân vật cố định</span>
+                  </div>
+                  <div className="smoke-glass-dark px-3.5 py-2.5 flex items-center gap-2.5">
+                    <ShieldCheck className="w-4 h-4 text-cobalt-400 shrink-0" />
+                    <span className="text-xs text-slate-300 truncate">Hệ thống bảo mật riêng</span>
+                  </div>
                 </div>
               </div>
             </section>
 
-            {/* Right Column — WAVE NEWS Feed */}
-            <aside className="col-span-12 lg:col-span-4 wave-glass rounded-3xl p-6 flex flex-col min-h-0 animate-enter">
-              <div className="flex items-center justify-between pb-4 mb-4 border-b border-sky-400/15">
+            {/* Right Column — WAVE NEWS */}
+            <aside className="col-span-12 lg:col-span-4 smoke-glass border-t-2 border-t-cobalt-700 p-6 flex flex-col min-h-0 animate-enter">
+              <div className="flex items-center justify-between pb-4 mb-4 border-b border-white/10">
                 <div className="flex items-center gap-2.5">
-                  <Newspaper className="w-5 h-5 text-sky-400" />
-                  <h2 className="font-display text-lg tracking-wider text-white">
+                  <Newspaper className="w-4 h-4 text-cobalt-400" />
+                  <h2 className="font-display text-base tracking-[0.12em] text-white">
                     TIN TỨC & CẬP NHẬT
                   </h2>
                 </div>
@@ -667,26 +642,26 @@ export function App() {
                   type="button"
                   onClick={refreshDashboard}
                   title="Tải lại tin tức"
-                  className="p-2 rounded-xl text-sky-300 hover:bg-sky-500/15 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-400"
+                  className="p-2 border border-white/10 text-slate-300 hover:text-white hover:border-cobalt-500/60 hover:bg-cobalt-700/20 transition cursor-pointer"
                 >
-                  <RefreshCw className={`w-4 h-4 ${loadingData ? 'animate-spin' : ''}`} />
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingData ? 'animate-spin' : ''}`} />
                 </button>
               </div>
 
-              <div className="flex-1 overflow-y-auto wave-scroll space-y-3.5 pr-1">
+              <div className="flex-1 overflow-y-auto wave-scroll space-y-3 pr-1">
                 {news.length === 0 ? (
-                  <div className="rounded-2xl bg-[#040a18]/75 border border-sky-400/15 p-5 text-center text-sm text-slate-400">
-                    Chưa có bản tin nào từ hệ thống WAVE ROLEPLAY.
+                  <div className="smoke-glass-dark p-5 text-center text-xs font-mono text-slate-400">
+                    Chưa có bản tin mới từ WAVE ROLEPLAY.
                   </div>
                 ) : (
                   news.map((item) => (
                     <article
                       key={item.id}
-                      className="rounded-2xl bg-[#040a18]/80 border border-sky-400/15 hover:border-sky-400/35 p-4 transition"
+                      className="smoke-glass-dark border-l-2 border-l-cobalt-700 hover:border-l-cobalt-500 hover:bg-smoke-850/80 p-4 transition"
                     >
                       <div className="flex items-center justify-between gap-2 mb-2">
-                        <span className="px-2.5 py-0.5 rounded-md bg-sky-500/15 border border-sky-400/25 text-[10px] font-mono uppercase tracking-wider text-sky-300">
-                          {item.category || 'ANNOUNCEMENT'}
+                        <span className="px-2 py-0.5 bg-cobalt-900/50 border border-cobalt-600/40 text-[10px] font-mono uppercase tracking-widest text-cobalt-400">
+                          {item.category || 'THÔNG BÁO'}
                         </span>
                         <span className="text-[11px] font-mono text-slate-500">
                           {item.published_at?.slice(0, 10)}
@@ -703,70 +678,73 @@ export function App() {
                 )}
               </div>
 
-              {/* Compact Security Guarantee Card */}
-              <div className="mt-4 pt-4 border-t border-sky-400/15 flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-400/25 flex items-center justify-center text-sky-400 shrink-0">
-                  <ShieldCheck className="w-5 h-5" />
+              <div className="mt-4 pt-4 border-t border-white/10 flex items-center gap-3">
+                <div className="w-9 h-9 bg-cobalt-900/50 border border-cobalt-600/45 flex items-center justify-center text-cobalt-400 shrink-0">
+                  <ShieldCheck className="w-4 h-4" />
                 </div>
                 <div className="text-xs leading-snug">
-                  <p className="font-semibold text-slate-200">Xác thực độc lập WAVE ROLEPLAY</p>
+                  <p className="font-semibold text-slate-200">WAVE ROLEPLAY OFFICIAL</p>
                   <p className="text-slate-400">
-                    Mỗi lượt vào game dùng vé Ed25519 dùng 1 lần gắn với Discord ID.
+                    Theo dõi thông báo mới nhất và luật thành phố tại Discord chính thức.
                   </p>
                 </div>
               </div>
             </aside>
           </div>
         ) : (
-          /* Settings Tab */
-          <div className="h-full max-w-4xl mx-auto overflow-y-auto wave-scroll pr-2 animate-enter">
-            <div className="wave-glass rounded-3xl p-8 space-y-6">
-              <div>
-                <h2 className="font-display text-2xl tracking-wide text-white">
-                  CÀI ĐẶT WAVE ROLEPLAY CLIENT
-                </h2>
-                <p className="text-sm text-slate-400 mt-1">
-                  Tùy chỉnh tên hiển thị trong thành phố, máy chủ Backend và công cụ GTA V.
+          /* Settings Tab — Clean & Focused (NO Backend API field!) */
+          <div className="h-full max-w-3xl mx-auto overflow-y-auto wave-scroll pr-1 animate-enter">
+            <div className="smoke-glass tactical-corners border-t-2 border-t-cobalt-700 p-8 space-y-7">
+              <div className="pb-5 border-b border-white/10">
+                <p className="text-[11px] font-mono uppercase tracking-[0.22em] text-cobalt-400 mb-1">
+                  TÙY CHỈNH HỆ THỐNG
                 </p>
+                <h2 className="font-display text-2xl tracking-[0.08em] text-white">
+                  CÀI ĐẶT CLIENT
+                </h2>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                <label className="block space-y-2">
-                  <span className="text-xs font-mono uppercase tracking-wider text-sky-300">
-                    Tên hiển thị trong game (Nickname)
-                  </span>
+              {/* Player Nickname */}
+              <div className="space-y-2.5">
+                <label className="block text-xs font-mono uppercase tracking-[0.18em] text-slate-300">
+                  Tên hiển thị trong game (Nickname)
+                </label>
+                <div className="flex gap-3">
                   <input
                     type="text"
                     value={nickname}
                     onChange={(e) => setNickname(e.target.value)}
-                    placeholder="Nhập tên nhân vật / nickname"
-                    className="w-full px-4 py-3 rounded-xl bg-[#040a18]/90 border border-sky-400/25 text-sm text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
+                    placeholder="Nhập tên hiển thị của bạn"
+                    className="flex-1 px-4 py-3 smoke-glass-dark text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-cobalt-500"
                   />
-                </label>
-
-                <label className="block space-y-2">
-                  <span className="text-xs font-mono uppercase tracking-wider text-sky-300">
-                    Địa chỉ Backend API
-                  </span>
-                  <input
-                    type="text"
-                    value={backendDraft}
-                    onChange={(e) => setBackendDraft(e.target.value)}
-                    placeholder="http://127.0.0.1:8080"
-                    className="w-full px-4 py-3 rounded-xl bg-[#040a18]/90 border border-sky-400/25 text-sm font-mono text-white focus:outline-none focus:ring-2 focus:ring-sky-400"
-                  />
-                </label>
+                  <button
+                    type="button"
+                    onClick={handleSaveNickname}
+                    className="cobalt-cta px-6 py-3 text-xs font-semibold uppercase tracking-[0.16em] text-white cursor-pointer"
+                  >
+                    Lưu tên
+                  </button>
+                </div>
               </div>
 
-              <div className="rounded-2xl bg-[#040a18]/80 border border-sky-400/15 p-5 flex flex-wrap items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  <ServerIcon className="w-5 h-5 text-sky-400" />
+              {/* Linked Discord Account Card */}
+              <div className="smoke-glass-dark border-l-2 border-l-cobalt-600 p-5 flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-4">
+                  {user.discord_avatar ? (
+                    <img
+                      src={user.discord_avatar}
+                      alt={displayName}
+                      className="w-12 h-12 object-cover border border-cobalt-600/50"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 bg-cobalt-900/50 border border-cobalt-600/45 flex items-center justify-center text-cobalt-400">
+                      <DiscordIcon className="w-6 h-6" />
+                    </div>
+                  )}
                   <div>
-                    <p className="text-sm font-semibold text-white">
-                      Discord đã liên kết: {displayName}
-                    </p>
-                    <p className="text-xs font-mono text-slate-400">
-                      Discord ID: {user.discord_id || 'N/A'} • Whitelist: {user.whitelist_status}
+                    <p className="text-sm font-semibold text-white">{displayName}</p>
+                    <p className="text-xs font-mono text-slate-400 mt-0.5">
+                      DISCORD ID: {user.discord_id || 'N/A'}
                     </p>
                   </div>
                 </div>
@@ -774,46 +752,48 @@ export function App() {
                   <button
                     type="button"
                     onClick={handleRefreshRole}
-                    className="px-3.5 py-2 rounded-xl border border-sky-400/25 bg-sky-500/10 hover:bg-sky-500/20 text-xs font-semibold text-sky-200 cursor-pointer"
+                    className="px-4 py-2 border border-cobalt-600/45 bg-cobalt-900/35 hover:bg-cobalt-700/35 text-xs font-semibold uppercase tracking-wider text-slate-100 cursor-pointer transition"
                   >
-                    Kiểm tra lại Role
+                    Check Role
                   </button>
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900 hover:border-rose-500/40 text-xs font-semibold text-slate-300 hover:text-rose-300 cursor-pointer"
+                    className="px-4 py-2 border border-white/15 bg-smoke-900 hover:border-rose-500/60 text-xs font-semibold uppercase tracking-wider text-slate-300 hover:text-rose-300 cursor-pointer transition"
                   >
                     Đổi Discord
                   </button>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-sky-400/15">
+              {/* Extra Game Modes */}
+              <div className="pt-5 border-t border-white/10 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
                     onClick={launchStoryMode}
-                    className="px-4 py-2.5 rounded-xl border border-slate-700 bg-slate-900/80 hover:border-sky-400/40 text-xs font-semibold text-slate-200 flex items-center gap-2 transition cursor-pointer"
+                    className="px-4 py-2.5 border border-white/15 bg-smoke-900/80 hover:border-cobalt-500/60 text-xs font-semibold uppercase tracking-wider text-slate-200 flex items-center gap-2 transition cursor-pointer"
                   >
-                    <Gamepad2 className="w-4 h-4 text-sky-400" />
+                    <Gamepad2 className="w-4 h-4 text-cobalt-400" />
                     Story Mode
                   </button>
                   <button
                     type="button"
                     onClick={launchReplayEditor}
-                    className="px-4 py-2.5 rounded-xl border border-slate-700 bg-slate-900/80 hover:border-sky-400/40 text-xs font-semibold text-slate-200 flex items-center gap-2 transition cursor-pointer"
+                    className="px-4 py-2.5 border border-white/15 bg-smoke-900/80 hover:border-cobalt-500/60 text-xs font-semibold uppercase tracking-wider text-slate-200 flex items-center gap-2 transition cursor-pointer"
                   >
-                    <Film className="w-4 h-4 text-sky-400" />
+                    <Film className="w-4 h-4 text-cobalt-400" />
                     Replay Editor
                   </button>
                 </div>
 
                 <button
                   type="button"
-                  onClick={handleSaveSettings}
-                  className="wave-cta px-6 py-2.5 rounded-xl text-sm font-semibold text-white cursor-pointer focus:outline-none focus:ring-2 focus:ring-sky-300"
+                  onClick={exitWaveClient}
+                  className="px-5 py-2.5 border border-rose-500/40 bg-rose-950/35 hover:bg-rose-900/50 text-xs font-semibold uppercase tracking-widest text-rose-200 flex items-center gap-2 transition cursor-pointer"
                 >
-                  Lưu cài đặt
+                  <Power className="w-4 h-4" />
+                  Thoát Game
                 </button>
               </div>
             </div>
@@ -821,17 +801,12 @@ export function App() {
         )}
       </main>
 
-      {/* Bottom Status Strip */}
-      <footer className="relative z-20 px-7 py-3 border-t border-sky-400/15 bg-[#040812]/80 backdrop-blur-md flex items-center justify-between text-[11px] font-mono text-slate-400">
-        <div className="flex items-center gap-4">
-          <span className="text-sky-400 font-semibold">WAVE ROLEPLAY CLIENT v1.0</span>
-          <span>•</span>
-          <span>
-            MÁY CHỦ:{' '}
-            {primaryServer ? `${primaryServer.host}:${primaryServer.port}` : '127.0.0.1:30120'}
-          </span>
-        </div>
-        <div>OFFICIAL WAVE ROLEPLAY BUILD</div>
+      {/* Clean Minimal Footer — Zero raw server IPs */}
+      <footer className="relative z-20 smoke-bar px-8 py-3 border-t flex items-center justify-between text-[11px] font-mono uppercase tracking-[0.2em] text-slate-400">
+        <span className="text-slate-300">
+          <span className="text-cobalt-400 font-semibold">WAVE ROLEPLAY</span> • OFFICIAL CLIENT
+        </span>
+        <span>© 2026 WAVE ROLEPLAY</span>
       </footer>
 
       {/* Connection / Deferral / Error Modal */}

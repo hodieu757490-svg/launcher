@@ -107,6 +107,40 @@ foreach ($tf in $windowTitleFiles) {
     }
 }
 
+# Patch Splash Screen (UpdaterUI.cpp): sharp square corners, smoky charcoal bg, deep royal blue W logo & progress bar
+$updaterUiPath = "$FivemDir\code\client\launcher\UpdaterUI.cpp"
+if (Test-Path $updaterUiPath) {
+    $rawUi = Get-Content -LiteralPath $updaterUiPath -Raw
+    $waveXamlIcon = @'
+auto theme_ProgressFg = 0x1D4ED8;
+auto theme_Icon = LR"(
+<StackPanel Orientation="Vertical" Margin="0,0,0,50" VerticalAlignment="Center" HorizontalAlignment="Center">
+	<Viewbox Height="124" Width="168" HorizontalAlignment="Center">
+		<Canvas Width="200" Height="150">
+			<Path Data="M10 15 L44 15 L70 104 L94 28 L106 28 L130 104 L156 15 L190 15 L146 138 L116 138 L100 84 L84 138 L54 138 Z" Fill="#1D4ED8" />
+			<Path Data="M44 15 L70 104 L54 138 L10 15 Z" Fill="#2563EB" />
+			<Path Data="M156 15 L190 15 L146 138 L130 104 Z" Fill="#3B82F6" />
+		</Canvas>
+	</Viewbox>
+	<TextBlock Text="WAVE ROLEPLAY" Foreground="#E2E8F0" FontSize="20" FontWeight="Bold" CharacterSpacing="220" HorizontalAlignment="Center" Margin="0,14,0,0" />
+</StackPanel>
+)";
+'@
+    $patchedUi = $rawUi `
+        -replace 'auto theme_Bg = 0x[0-9A-Fa-f]+;', 'auto theme_Bg = 0x161920;' `
+        -replace 'auto theme_TitleFg = 0x[0-9A-Fa-f]+;', 'auto theme_TitleFg = 0xE2E8F0;' `
+        -replace 'auto theme_SubtitleFg = 0x[0-9A-Fa-f]+;', 'auto theme_SubtitleFg = 0x94A3B8;' `
+        -replace 'auto theme_ProgressBg = 0x[0-9A-Fa-f]+;', 'auto theme_ProgressBg = 0x0E1117;' `
+        -replace 'CornerRadius="3"', 'CornerRadius="0"' `
+        -replace 'int cornerRadius = g_dpi\.ScaleX\(10\);', 'int cornerRadius = 0;'
+    $iconPattern = '(?s)auto theme_ProgressFg = 0x66AD43;\s*auto theme_Icon = LR"\(.*?\)\";'
+    $patchedUi = [regex]::Replace($patchedUi, $iconPattern, $waveXamlIcon, 1)
+    if ($patchedUi -ne $rawUi) {
+        Set-Content -LiteralPath $updaterUiPath -Value $patchedUi -Encoding UTF8
+        Write-Host "  Patched Splash Screen in UpdaterUI.cpp -> sharp square smoky WAVE ROLEPLAY deep blue!" -ForegroundColor Green
+    }
+}
+
 # Patch window title & splash title references in Launcher main sources safely
 $launcherSrc = Get-ChildItem -Path "$FivemDir\code\client\launcher" -Recurse -Include "*.cpp","*.h" -ErrorAction SilentlyContinue
 foreach ($src in $launcherSrc) {

@@ -13,41 +13,8 @@ export function WaveEmblem({ className = 'w-10 h-10' }: { className?: string }) 
     <img
       src="./wave-logo.png"
       alt="WAVE ROLEPLAY"
-      className={`${className} rounded-xl object-cover shadow-glow select-none`}
+      className={`${className} object-cover border border-cobalt-600/50 shadow-cobalt select-none`}
       draggable={false}
     />
-  );
-}
-
-export function OceanWaveDecor() {
-  return (
-    <svg
-      className="pointer-events-none absolute inset-x-0 bottom-0 w-full h-56 opacity-25 animate-wave-drift"
-      viewBox="0 0 1440 260"
-      fill="none"
-      preserveAspectRatio="none"
-      aria-hidden="true"
-    >
-      <path
-        d="M0 160C220 90 420 220 720 155C1020 90 1240 190 1440 120V260H0V160Z"
-        fill="url(#waveGrad1)"
-      />
-      <path
-        d="M0 205C280 145 520 245 820 185C1100 130 1280 215 1440 165V260H0V205Z"
-        fill="url(#waveGrad2)"
-      />
-      <defs>
-        <linearGradient id="waveGrad1" x1="0" y1="0" x2="1440" y2="0" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#0284c7" stopOpacity="0.32" />
-          <stop offset="0.5" stopColor="#0ea5e9" stopOpacity="0.18" />
-          <stop offset="1" stopColor="#38bdf8" stopOpacity="0.30" />
-        </linearGradient>
-        <linearGradient id="waveGrad2" x1="0" y1="0" x2="1440" y2="0" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#38bdf8" stopOpacity="0.22" />
-          <stop offset="0.5" stopColor="#0284c7" stopOpacity="0.35" />
-          <stop offset="1" stopColor="#0ea5e9" stopOpacity="0.14" />
-        </linearGradient>
-      </defs>
-    </svg>
   );
 }
