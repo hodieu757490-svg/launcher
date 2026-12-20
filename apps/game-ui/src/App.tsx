@@ -169,11 +169,14 @@ export function App() {
         }
         case 'setWarningMessage': {
           const data = (msg.data || msg) as WarningMessagePayload;
-          if (data.message) {
+          const warnMsg =
+            (typeof msg.message === 'string' && msg.message) || data.message || '';
+          if (warnMsg) {
+            setLaunching(false);
             setConnModal({
               phase: 'warning',
-              serverName: 'WAVE ROLEPLAY',
-              message: data.message,
+              serverName: primaryServer?.name || 'WAVE ROLEPLAY',
+              message: warnMsg,
               count: 0,
               total: 0,
               cancelable: false,

@@ -1,6 +1,10 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   AlertTriangle,
+  Ban,
+  Calendar,
+  Clock,
+  Hash,
   Loader2,
   RefreshCw,
   Server,
@@ -20,6 +24,141 @@ export interface ConnectionModalState {
   cardText?: string;
 }
 
+interface ParsedField {
+  key: string;
+  label: string;
+  value: string;
+}
+
+interface ParsedNotice {
+  kind: 'ban' | 'kick' | 'error';
+  heading: string;
+  reason: string | null;
+  banId: string | null;
+  expires: string | null;
+  date: string | null;
+  extraFields: ParsedField[];
+  notes: string[];
+  plainFallback: string;
+}
+
+function parseServerNotice(rawInput: string): ParsedNotice {
+  const cleanedPrefix = (rawInput || '')
+    .replace(/^\s*Connection rejected by server:\s*/i, '')
+    .trim();
+
+  const looksHtml = /<\/?(div|p|h[1-6]|br|strong|b|code|span|img)\b/i.test(cleanedPrefix);
+  let heading = '';
+  const lines: string[] = [];
+
+  if (looksHtml && typeof DOMParser !== 'undefined') {
+    try {
+      const doc = new DOMParser().parseFromString(cleanedPrefix, 'text/html');
+      // Remove any external FiveM/txAdmin icons or scripts
+      doc.querySelectorAll('img, script, style').forEach((el) => el.remove());
+
+      const hEl = doc.querySelector('h1, h2, h3');
+      if (hEl?.textContent) {
+        heading = hEl.textContent.trim();
+        hEl.remove();
+      }
+
+      // Replace <br> with newline markers before reading textContent
+      doc.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
+      doc.querySelectorAll('p, div, li').forEach((block) => {
+        block.append('\n');
+      });
+
+      const bodyText = (doc.body.textContent || '')
+        .replace(/\r/g, '')
+        .split('\n')
+        .map((s) => s.replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+      lines.push(...bodyText);
+    } catch {
+      lines.push(cleanedPrefix.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    }
+  } else {
+    const plainLines = cleanedPrefix
+      .replace(/\r/g, '')
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    lines.push(...plainLines);
+  }
+
+  let reason: string | null = null;
+  let banId: string | null = null;
+  let expires: string | null = null;
+  let date: string | null = null;
+  const extraFields: ParsedField[] = [];
+  const notes: string[] = [];
+
+  for (const line of lines) {
+    const kv = line.match(/^([^:]{2,40}):\s*(.+)$/);
+    if (kv) {
+      const rawKey = kv[1].trim();
+      const val = kv[2].trim();
+      const lower = rawKey.toLowerCase();
+
+      if (lower.includes('ban reason') || lower === 'reason' || lower.includes('lý do')) {
+        reason = val;
+        continue;
+      }
+      if (lower.includes('ban id') || lower === 'action id') {
+        banId = val;
+        continue;
+      }
+      if (lower.includes('expire') || lower.includes('duration') || lower.includes('thời hạn')) {
+        expires = val;
+        continue;
+      }
+      if (lower.includes('ban date') || lower === 'date' || lower.includes('ngày')) {
+        date = val;
+        continue;
+      }
+      if (!lower.startsWith('http')) {
+        extraFields.push({ key: lower, label: rawKey, value: val });
+        continue;
+      }
+    }
+    notes.push(line);
+  }
+
+  const fullLower = `${heading} ${lines.join(' ')}`.toLowerCase();
+  const isBan =
+    fullLower.includes('banned') ||
+    Boolean(banId) ||
+    fullLower.includes('bị khóa') ||
+    fullLower.includes('ban reason');
+  const isKick = !isBan && (fullLower.includes('kicked') || fullLower.includes('bị đuổi'));
+
+  let finalHeading = heading;
+  if (isBan) {
+    finalHeading = fullLower.includes('permanently')
+      ? 'TÀI KHOẢN ĐÃ BỊ KHÓA VĨNH VIỄN'
+      : 'TÀI KHOẢN ĐANG BỊ TẠM KHÓA (BANNED)';
+  } else if (isKick) {
+    finalHeading = 'BẠN ĐÃ BỊ NGẮT KẾT NỐI KHỎI THÀNH PHỐ';
+  } else if (!finalHeading) {
+    finalHeading = 'KẾT NỐI KHÔNG THÀNH CÔNG';
+  }
+
+  return {
+    kind: isBan ? 'ban' : isKick ? 'kick' : 'error',
+    heading: finalHeading,
+    reason,
+    banId,
+    expires:
+      expires ||
+      (isBan && fullLower.includes('permanently') ? 'Vĩnh viễn (Permanent)' : null),
+    date,
+    extraFields,
+    notes,
+    plainFallback: lines.join('\n') || cleanedPrefix || 'Không thể kết nối tới máy chủ WAVE ROLEPLAY.',
+  };
+}
+
 interface Props {
   state: ConnectionModalState;
   onCancel: () => void;
@@ -28,6 +167,11 @@ interface Props {
 }
 
 export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) {
+  const parsed = useMemo(
+    () => parseServerNotice(state.cardText || state.message),
+    [state.cardText, state.message]
+  );
+
   if (state.phase === 'idle') return null;
 
   const pct =
@@ -35,21 +179,32 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
       ? Math.min(100, Math.max(6, Math.round((state.count / state.total) * 100)))
       : 35;
 
+  const isBanNotice = (state.phase === 'failed' || state.phase === 'warning') && parsed.kind === 'ban';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0d1015]/85 backdrop-blur-md p-6 animate-enter"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0d1015]/88 backdrop-blur-md p-6 animate-enter"
       role="dialog"
       aria-modal="true"
     >
-      <div className="smoke-glass tactical-corners relative w-full max-w-xl p-7 border-t-2 border-t-cobalt-700">
+      <div
+        className={`smoke-glass tactical-corners relative w-full max-w-xl p-7 border-t-2 overflow-hidden ${
+          isBanNotice ? 'border-t-rose-600' : 'border-t-cobalt-700'
+        }`}
+      >
+        {/* Header */}
         <div className="flex items-center justify-between gap-4 pb-5 border-b border-white/10">
-          <div className="flex items-center gap-3.5">
-            <WaveEmblem className="w-11 h-11" />
-            <div>
-              <p className="text-[11px] font-mono uppercase tracking-[0.22em] text-cobalt-400">
-                WAVE ROLEPLAY • KẾT NỐI MÁY CHỦ
+          <div className="flex items-center gap-3.5 min-w-0">
+            <WaveEmblem className="w-11 h-11 shrink-0" />
+            <div className="min-w-0">
+              <p
+                className={`text-[10px] font-mono uppercase tracking-[0.22em] ${
+                  isBanNotice ? 'text-rose-400' : 'text-cobalt-400'
+                }`}
+              >
+                {isBanNotice ? 'WAVE ROLEPLAY • THÔNG BÁO XỬ PHẠT' : 'WAVE ROLEPLAY • KẾT NỐI MÁY CHỦ'}
               </p>
-              <h2 className="font-display text-xl tracking-wide text-white">
+              <h2 className="font-display text-xl tracking-wide text-white truncate">
                 {state.serverName || 'WAVE ROLEPLAY'}
               </h2>
             </div>
@@ -60,18 +215,19 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
               type="button"
               onClick={onClose}
               aria-label="Đóng thông báo"
-              className="p-2 border border-white/10 text-slate-400 hover:text-white hover:border-cobalt-500/60 hover:bg-cobalt-700/20 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-cobalt-500"
+              className="p-2 border border-white/10 text-slate-400 hover:text-white hover:border-cobalt-500/60 hover:bg-cobalt-700/20 transition cursor-pointer shrink-0"
             >
               <X className="w-5 h-5" />
             </button>
           )}
         </div>
 
+        {/* Connecting Progress */}
         {state.phase === 'connecting' && (
           <div className="py-6 space-y-5">
             <div className="flex items-center gap-3.5 text-slate-100">
               <Loader2 className="w-5 h-5 text-cobalt-400 animate-spin shrink-0" />
-              <p className="text-sm font-medium leading-relaxed">
+              <p className="text-sm font-medium leading-relaxed break-words">
                 {state.message || 'Đang xác thực tài khoản và kết nối vào thành phố WAVE ROLEPLAY...'}
               </p>
             </div>
@@ -93,7 +249,7 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
                 <button
                   type="button"
                   onClick={onCancel}
-                  className="px-4 py-2 border border-white/15 bg-smoke-900/90 text-xs font-semibold uppercase tracking-wider text-slate-300 hover:text-white hover:border-cobalt-500/60 transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-cobalt-500"
+                  className="px-4 py-2 border border-white/15 bg-smoke-900/90 text-xs font-semibold uppercase tracking-wider text-slate-300 hover:text-white hover:border-cobalt-500/60 transition cursor-pointer"
                 >
                   Hủy kết nối
                 </button>
@@ -102,42 +258,137 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
           </div>
         )}
 
-        {state.phase === 'failed' && (
-          <div className="py-6 space-y-6">
-            <div className="flex items-start gap-3.5 bg-rose-950/35 border border-rose-500/35 border-l-2 border-l-rose-500 p-4">
-              <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
-              <div className="space-y-1">
-                <h3 className="font-display text-sm tracking-wider text-rose-300">
-                  KẾT NỐI KHÔNG THÀNH CÔNG
-                </h3>
-                <p className="text-sm text-slate-200 leading-relaxed break-words">
-                  {state.message || 'Không thể kết nối tới máy chủ WAVE ROLEPLAY.'}
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-3 items-center gap-2 py-3 px-4 smoke-glass-dark text-center">
-              <div className="flex flex-col items-center gap-1.5">
-                <div className="w-10 h-10 bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
-                  <UserCheck className="w-5 h-5" />
+        {/* Structured Ban / Kick / Connection Failed UI */}
+        {(state.phase === 'failed' || state.phase === 'warning') && (
+          <div className="py-6 space-y-5">
+            {parsed.kind === 'ban' ? (
+              <div className="space-y-4">
+                {/* Ban Alert Banner */}
+                <div className="flex items-center gap-3.5 bg-rose-950/45 border border-rose-500/40 border-l-2 border-l-rose-500 p-4">
+                  <div className="w-10 h-10 bg-rose-500/20 border border-rose-500/45 flex items-center justify-center text-rose-400 shrink-0">
+                    <Ban className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm tracking-[0.08em] text-rose-300">
+                      {parsed.heading}
+                    </h3>
+                    <p className="text-xs text-slate-300 mt-0.5">
+                      Quyền truy cập vào máy chủ WAVE ROLEPLAY hiện đang bị hạn chế.
+                    </p>
+                  </div>
                 </div>
-                <span className="text-[11px] font-mono text-slate-300">BẠN</span>
-              </div>
-              <div className="flex flex-col items-center gap-1.5">
-                <WaveEmblem className="w-10 h-10" />
-                <span className="text-[11px] font-mono text-cobalt-400 font-semibold">
-                  WAVE ROLEPLAY
-                </span>
-              </div>
-              <div className="flex flex-col items-center gap-1.5">
-                <div className="w-10 h-10 bg-rose-500/15 border border-rose-500/40 flex items-center justify-center text-rose-400">
-                  <Server className="w-5 h-5" />
-                </div>
-                <span className="text-[11px] font-mono text-slate-300">MÁY CHỦ</span>
-              </div>
-            </div>
 
-            <div className="flex items-center justify-end gap-3">
+                {/* Prominent Ban Reason */}
+                {parsed.reason && (
+                  <div className="smoke-glass-dark border-l-2 border-l-rose-500 p-4">
+                    <p className="text-[10px] font-mono uppercase tracking-[0.2em] text-rose-400 mb-1.5">
+                      LÝ DO KHÓA TÀI KHOẢN
+                    </p>
+                    <p className="text-base font-semibold text-white break-words leading-snug">
+                      {parsed.reason}
+                    </p>
+                  </div>
+                )}
+
+                {/* Metadata Grid: Ban ID / Duration / Date */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {parsed.banId && (
+                    <div className="smoke-glass-dark p-3.5 flex items-center gap-3">
+                      <Hash className="w-4 h-4 text-cobalt-400 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                          MÃ BAN (BAN ID)
+                        </p>
+                        <p className="text-sm font-mono font-semibold text-cobalt-400 tracking-widest">
+                          {parsed.banId}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {parsed.expires && (
+                    <div className="smoke-glass-dark p-3.5 flex items-center gap-3">
+                      <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                          THỜI HẠN CÒN LẠI
+                        </p>
+                        <p className="text-sm font-semibold text-white truncate">
+                          {parsed.expires}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {parsed.date && (
+                    <div className="smoke-glass-dark p-3.5 flex items-center gap-3 sm:col-span-2">
+                      <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                          THỜI ĐIỂM KHÓA
+                        </p>
+                        <p className="text-xs font-mono text-slate-200">{parsed.date}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {parsed.extraFields.map((f) => (
+                    <div key={f.key} className="smoke-glass-dark p-3.5 sm:col-span-2">
+                      <p className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                        {f.label}
+                      </p>
+                      <p className="text-xs text-slate-200 mt-0.5 break-words">{f.value}</p>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Appeal Note */}
+                {parsed.notes.length > 0 && (
+                  <div className="bg-cobalt-950/40 border border-cobalt-600/35 px-4 py-3 text-xs text-slate-300 leading-relaxed break-words">
+                    {parsed.notes.join(' • ')}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="flex items-start gap-3.5 bg-rose-950/35 border border-rose-500/35 border-l-2 border-l-rose-500 p-4 overflow-hidden">
+                  <ShieldAlert className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1.5 min-w-0 flex-1">
+                    <h3 className="font-display text-sm tracking-wider text-rose-300">
+                      {parsed.heading}
+                    </h3>
+                    <p className="text-sm text-slate-200 leading-relaxed whitespace-pre-wrap break-words">
+                      {parsed.reason || parsed.plainFallback}
+                    </p>
+                  </div>
+                </div>
+
+                {state.phase === 'failed' && (
+                  <div className="grid grid-cols-3 items-center gap-2 py-3 px-4 smoke-glass-dark text-center">
+                    <div className="flex flex-col items-center gap-1.5">
+                      <div className="w-10 h-10 bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center text-emerald-400">
+                        <UserCheck className="w-5 h-5" />
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-300">BẠN</span>
+                    </div>
+                    <div className="flex flex-col items-center gap-1.5">
+                      <WaveEmblem className="w-10 h-10" />
+                      <span className="text-[11px] font-mono text-cobalt-400 font-semibold">
+                        WAVE ROLEPLAY
+                      </span>
+                    </div>
+                    <div className="flex flex-col items-center gap-1.5">
+                      <div className="w-10 h-10 bg-rose-500/15 border border-rose-500/40 flex items-center justify-center text-rose-400">
+                        <Server className="w-5 h-5" />
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-300">MÁY CHỦ</span>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="flex items-center justify-end gap-3 pt-1">
               <button
                 type="button"
                 onClick={onClose}
@@ -145,41 +396,40 @@ export function ConnectionOverlay({ state, onCancel, onClose, onRetry }: Props) 
               >
                 Đóng
               </button>
-              <button
-                type="button"
-                onClick={onRetry}
-                className="cobalt-cta px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-white flex items-center gap-2 cursor-pointer"
-              >
-                <RefreshCw className="w-4 h-4" />
-                Thử kết nối lại
-              </button>
+              {state.phase === 'failed' && parsed.kind !== 'ban' && (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="cobalt-cta px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-white flex items-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  Thử kết nối lại
+                </button>
+              )}
             </div>
           </div>
         )}
 
-        {(state.phase === 'warning' || state.phase === 'card') && (
+        {/* Adaptive Card Notice */}
+        {state.phase === 'card' && (
           <div className="py-6 space-y-5">
-            <div className="flex items-start gap-3.5 bg-amber-950/35 border border-amber-500/35 border-l-2 border-l-amber-500 p-4">
+            <div className="flex items-start gap-3.5 bg-amber-950/35 border border-amber-500/35 border-l-2 border-l-amber-500 p-4 overflow-hidden">
               <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
-              <div className="space-y-1.5">
-                <h3 className="font-display text-sm text-amber-300">
-                  {state.phase === 'card' ? 'THÔNG BÁO TỪ MÁY CHỦ' : 'CẢNH BÁO HỆ THỐNG'}
-                </h3>
-                <p className="text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
+              <div className="space-y-1.5 min-w-0 flex-1">
+                <h3 className="font-display text-sm text-amber-300">THÔNG BÁO TỪ MÁY CHỦ</h3>
+                <p className="text-sm text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
                   {state.cardText || state.message}
                 </p>
               </div>
             </div>
             <div className="flex justify-end gap-3">
-              {state.phase === 'card' && (
-                <button
-                  type="button"
-                  onClick={onCancel}
-                  className="px-4 py-2.5 border border-white/15 bg-smoke-900 text-xs font-semibold uppercase tracking-wider text-slate-300 hover:text-white transition cursor-pointer"
-                >
-                  Hủy kết nối
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={onCancel}
+                className="px-4 py-2.5 border border-white/15 bg-smoke-900 text-xs font-semibold uppercase tracking-wider text-slate-300 hover:text-white transition cursor-pointer"
+              >
+                Hủy kết nối
+              </button>
               <button
                 type="button"
                 onClick={onClose}
