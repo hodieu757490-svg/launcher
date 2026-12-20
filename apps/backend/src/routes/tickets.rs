@@ -5,11 +5,12 @@ use crate::state::{AppState, DiscordRoleCheck};
 use axum::{
     extract::State,
     routing::{get, post},
-    Json, Router,
+    Form, Json, Router,
 };
 use chrono::{Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use shared_types::JoinTicketPayload;
 use uuid::Uuid;
 
@@ -18,6 +19,7 @@ pub fn router() -> Router<AppState> {
         .route("/issue", post(issue_ticket))
         .route("/verify", post(verify_ticket))
         .route("/verify-connection", post(verify_connection))
+        .route("/resolve-identity", post(resolve_identity))
         .route("/public-key", get(public_key))
 }
 
@@ -318,6 +320,102 @@ async fn verify_connection(
         "discord_id": discord_id,
         "role": role,
         "whitelisted": true,
+    })))
+}
+
+#[derive(Deserialize)]
+struct ResolveIdentityRequest {
+    player_ip: Option<String>,
+    name: Option<String>,
+}
+
+/// Called by WaveFXServer's C++ LicenseIdentityProvider during `initConnect` (before playerConnecting)
+/// so txAdmin in-game menu, Qbox `/admin` ACE principals, and persistent character saves receive
+/// the player's real `discord:<id>` plus a permanent deterministic `license:` / `license2:`.
+async fn resolve_identity(
+    State(state): State<AppState>,
+    Form(req): Form<ResolveIdentityRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    let clean_name = req.name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
+    // 1. Prefer matching the connecting player's nickname/discord_username on an active/recent ticket
+    let mut matched: Option<(u64, Option<String>)> = if let Some(pname) = clean_name {
+        sqlx::query_as(
+            "SELECT u.id, u.discord_id \
+             FROM join_tickets t JOIN users u ON u.id = t.user_id \
+             WHERE t.issued_at >= (UTC_TIMESTAMP() - INTERVAL 15 MINUTE) \
+               AND (u.discord_username = ? OR u.username = ?) \
+             ORDER BY (t.consumed_at IS NULL) DESC, t.issued_at DESC LIMIT 1",
+        )
+        .bind(pname)
+        .bind(pname)
+        .fetch_optional(&state.db)
+        .await?
+    } else {
+        None
+    };
+
+    // 2. Fallback to most recent active ticket (within 15 min)
+    if matched.is_none() {
+        matched = sqlx::query_as(
+            "SELECT u.id, u.discord_id \
+             FROM join_tickets t JOIN users u ON u.id = t.user_id \
+             WHERE t.issued_at >= (UTC_TIMESTAMP() - INTERVAL 15 MINUTE) \
+             ORDER BY (t.consumed_at IS NULL) DESC, t.issued_at DESC LIMIT 1",
+        )
+        .fetch_optional(&state.db)
+        .await?;
+    }
+
+    // 3. Fallback directly to users table by discord_username/username if reconnecting quickly
+    if matched.is_none() {
+        if let Some(pname) = clean_name {
+            matched = sqlx::query_as(
+                "SELECT id, discord_id FROM users WHERE discord_username = ? OR username = ? ORDER BY id DESC LIMIT 1",
+            )
+            .bind(pname)
+            .bind(pname)
+            .fetch_optional(&state.db)
+            .await?;
+        }
+    }
+
+    let Some((user_id, discord_id)) = matched else {
+        let seed = format!(
+            "wave_rp_guest:{}",
+            clean_name
+                .or(req.player_ip.as_deref())
+                .unwrap_or("unknown")
+        );
+        let digest = Sha256::digest(seed.as_bytes());
+        let lic = hex::encode(&digest[..20]);
+        return Ok(Json(json!({
+            "identifiers": [
+                format!("license:{lic}"),
+                format!("license2:{lic}")
+            ],
+            "license": lic,
+            "discord_id": serde_json::Value::Null
+        })));
+    };
+
+    let seed = if let Some(ref did) = discord_id {
+        format!("wave_rp_discord:{did}")
+    } else {
+        format!("wave_rp_user:{user_id}")
+    };
+    let digest = Sha256::digest(seed.as_bytes());
+    let lic = hex::encode(&digest[..20]);
+
+    let mut identifiers = vec![format!("license:{lic}"), format!("license2:{lic}")];
+    if let Some(ref did) = discord_id {
+        identifiers.push(format!("discord:{did}"));
+    }
+
+    Ok(Json(json!({
+        "identifiers": identifiers,
+        "license": lic,
+        "discord_id": discord_id
     })))
 }
 

@@ -187,45 +187,162 @@ if (Test-Path "$rustRelDir\wsc_wasm_runtime.dll") {
 Write-Host "[Patch 3/4] Installed citizen-scripting-wasm C++ bridge component" -ForegroundColor Green
 
 # ------------------------------------------------------------------------------
-# 4. Patch WaveFXServer InitConnectMethod.cpp so sv_lan=1 issues deterministic
-#    license & license2 identifiers (required by txAdmin, Qbox, ox_inventory)
+# 4. Patch WaveFXServer LicenseIdentityProvider.cpp so WaveClient.exe connections
+#    resolve permanent discord:<id> + license: + license2: from WAVE Rust Backend
+#    (enables txAdmin in-game menu, Qbox /admin ACE principals, & permanent saves!)
 # ------------------------------------------------------------------------------
-$initConnectPath = "$FivemDir\code\components\citizen-server-impl\src\InitConnectMethod.cpp"
-if (Test-Path $initConnectPath) {
-    $rawIc = Get-Content -LiteralPath $initConnectPath -Raw
-    if ($rawIc -notmatch 'wave_rp_license:') {
-        $lanPattern = 'if \(lanVar->GetValue\(\)\)\s*\{\s*gameNameMatch = true;\s*serverIdMatch = true;\s*\}'
-        $lanReplacement = @'
-if (lanVar->GetValue())
+$licProviderPath = "$FivemDir\code\components\citizen-server-impl\src\LicenseIdentityProvider.cpp"
+if (Test-Path $licProviderPath) {
+    $waveLicProvider = @'
+/*
+* WAVE ROLEPLAY Custom Identity Provider (replaces FiveM LicenseIdentityProvider)
+* Preserves standard entitlementHash/entitlementJson when present, and resolves
+* permanent Discord + License identifiers from WAVE Rust Backend for WaveClient.exe.
+*/
+
+#include "StdInc.h"
+#include <ServerIdentityProvider.h>
+#include <HttpClient.h>
+#include <json.hpp>
+#include <botan/sha160.h>
+#include <cstdlib>
+
+using json = nlohmann::json;
+
+static std::string WaveSha1Hex(const std::string& seed)
+{
+	Botan::SHA_160 sha;
+	auto digest = sha.process(reinterpret_cast<const uint8_t*>(seed.data()), seed.size());
+	static const char* lut = "0123456789abcdef";
+	std::string hex;
+	hex.reserve(digest.size() * 2);
+	for (uint8_t b : digest)
+	{
+		hex.push_back(lut[(b >> 4) & 0xF]);
+		hex.push_back(lut[b & 0xF]);
+	}
+	return hex;
+}
+
+static InitFunction initFunction([]()
+{
+	static struct LicenseIdProvider : public fx::ServerIdentityProviderBase
+	{
+		virtual std::string GetIdentifierPrefix() override
+		{
+			return "license";
+		}
+
+		virtual int GetVarianceLevel() override
+		{
+			return 1;
+		}
+
+		virtual int GetTrustLevel() override
+		{
+			return 5;
+		}
+
+		virtual void RunAuthentication(const fx::ClientSharedPtr& clientPtr, const std::map<std::string, std::string>& postMap, const std::function<void(boost::optional<std::string>)>& cb) override
+		{
+			auto any = clientPtr->GetData("entitlementHash");
+
+			if (any)
 			{
-				gameNameMatch = true;
-				serverIdMatch = true;
-				// WAVE ROLEPLAY: deterministic license & license2 from client GUID for Qbox & txAdmin
-				{
-					std::string waveSeed = "wave_rp_license:" + guid;
-					Botan::SHA_160 waveSha;
-					auto waveDigest = waveSha.process(reinterpret_cast<const uint8_t*>(waveSeed.data()), waveSeed.size());
-					static const char* waveHexLut = "0123456789abcdef";
-					std::string waveHex;
-					waveHex.reserve(waveDigest.size() * 2);
-					for (uint8_t b : waveDigest)
-					{
-						waveHex.push_back(waveHexLut[(b >> 4) & 0xF]);
-						waveHex.push_back(waveHexLut[b & 0xF]);
-					}
-					client->AddIdentifier("license:" + waveHex);
-					client->AddIdentifier("license2:" + waveHex);
-				}
+				clientPtr->AddIdentifier(fmt::sprintf("license:%s", fx::AnyCast<std::string>(any)));
 			}
+
+			auto jsonAny = clientPtr->GetData("entitlementJson");
+
+			if (jsonAny)
+			{
+				try
+				{
+					auto jsonStr = fx::AnyCast<std::string>(jsonAny);
+					json doc = json::parse(jsonStr);
+
+					if (doc["tk"].is_array())
+					{
+						for (auto& entry : doc["tk"])
+						{
+							clientPtr->AddIdentifier(entry.get<std::string>());
+						}
+					}
+
+					if (doc["hw"].is_array())
+					{
+						for (auto& entry : doc["hw"])
+						{
+							clientPtr->AddToken(entry.get<std::string>());
+						}
+					}
+				}
+				catch (std::exception&)
+				{
+				}
+
+				cb({});
+				return;
+			}
+
+			// WaveClient.exe path (no Cfx.re entitlement): resolve permanent discord + license from WAVE Rust Backend
+			std::string endpoint = clientPtr->GetTcpEndPoint();
+			std::string playerName = clientPtr->GetName();
+			const char* envBackend = std::getenv("WSC_BACKEND_URL");
+			std::string baseUrl = (envBackend && envBackend[0] != '\0') ? std::string(envBackend) : std::string("__WAVE_BACKEND_URL__");
+			std::string resolveUrl = baseUrl + "/api/v1/tickets/resolve-identity";
+
+			Instance<HttpClient>::Get()->DoPostRequest(
+				resolveUrl,
+				{
+					{ "player_ip", endpoint },
+					{ "name", playerName }
+				},
+				[clientPtr, playerName, cb](bool success, const char* data, size_t size)
+				{
+					bool addedAny = false;
+					if (success && data && size > 0)
+					{
+						try
+						{
+							auto doc = json::parse(std::string(data, size));
+							if (doc.contains("identifiers") && doc["identifiers"].is_array())
+							{
+								for (auto& entry : doc["identifiers"])
+								{
+									if (entry.is_string())
+									{
+										clientPtr->AddIdentifier(entry.get<std::string>());
+										addedAny = true;
+									}
+								}
+							}
+						}
+						catch (std::exception&)
+						{
+						}
+					}
+
+					if (!addedAny)
+					{
+						// Deterministic fallback by playerName if backend is temporarily unreachable
+						std::string fallback = WaveSha1Hex("wave_rp_fallback:" + playerName);
+						clientPtr->AddIdentifier("license:" + fallback);
+						clientPtr->AddIdentifier("license2:" + fallback);
+					}
+
+					cb({});
+				}
+			);
+		}
+	} idp;
+
+	fx::RegisterServerIdentityProvider(&idp);
+}, 151);
 '@
-        $patchedIc = [regex]::Replace($rawIc, $lanPattern, $lanReplacement, 1)
-        if ($patchedIc -ne $rawIc) {
-            Set-Content -LiteralPath $initConnectPath -Value $patchedIc -Encoding UTF8
-            Write-Host "[Patch 4/5] Patched InitConnectMethod.cpp to assign license & license2 under sv_lan=1" -ForegroundColor Green
-        } else {
-            Write-Warning "Could not match sv_lan block in InitConnectMethod.cpp!"
-        }
-    }
+    $waveLicProvider = $waveLicProvider.Replace('__WAVE_BACKEND_URL__', $BackendUrl.TrimEnd('/'))
+    Set-Content -LiteralPath $licProviderPath -Value $waveLicProvider -Encoding UTF8
+    Write-Host "[Patch 4/5] Patched LicenseIdentityProvider.cpp with WAVE Discord + permanent License resolver" -ForegroundColor Green
 }
 
 # ------------------------------------------------------------------------------
