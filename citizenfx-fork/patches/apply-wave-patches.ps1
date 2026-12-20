@@ -187,7 +187,49 @@ if (Test-Path "$rustRelDir\wsc_wasm_runtime.dll") {
 Write-Host "[Patch 3/4] Installed citizen-scripting-wasm C++ bridge component" -ForegroundColor Green
 
 # ------------------------------------------------------------------------------
-# 4. Write Wave Client Direct-Connect helper config (auto-skip FiveM menu)
+# 4. Patch WaveFXServer InitConnectMethod.cpp so sv_lan=1 issues deterministic
+#    license & license2 identifiers (required by txAdmin, Qbox, ox_inventory)
+# ------------------------------------------------------------------------------
+$initConnectPath = "$FivemDir\code\components\citizen-server-impl\src\InitConnectMethod.cpp"
+if (Test-Path $initConnectPath) {
+    $rawIc = Get-Content -LiteralPath $initConnectPath -Raw
+    if ($rawIc -notmatch 'wave_rp_license:') {
+        $lanPattern = 'if \(lanVar->GetValue\(\)\)\s*\{\s*gameNameMatch = true;\s*serverIdMatch = true;\s*\}'
+        $lanReplacement = @'
+if (lanVar->GetValue())
+			{
+				gameNameMatch = true;
+				serverIdMatch = true;
+				// WAVE ROLEPLAY: deterministic license & license2 from client GUID for Qbox & txAdmin
+				{
+					std::string waveSeed = "wave_rp_license:" + guid;
+					Botan::SHA_160 waveSha;
+					auto waveDigest = waveSha.process(reinterpret_cast<const uint8_t*>(waveSeed.data()), waveSeed.size());
+					static const char* waveHexLut = "0123456789abcdef";
+					std::string waveHex;
+					waveHex.reserve(waveDigest.size() * 2);
+					for (uint8_t b : waveDigest)
+					{
+						waveHex.push_back(waveHexLut[(b >> 4) & 0xF]);
+						waveHex.push_back(waveHexLut[b & 0xF]);
+					}
+					client->AddIdentifier("license:" + waveHex);
+					client->AddIdentifier("license2:" + waveHex);
+				}
+			}
+'@
+        $patchedIc = [regex]::Replace($rawIc, $lanPattern, $lanReplacement, 1)
+        if ($patchedIc -ne $rawIc) {
+            Set-Content -LiteralPath $initConnectPath -Value $patchedIc -Encoding UTF8
+            Write-Host "[Patch 4/5] Patched InitConnectMethod.cpp to assign license & license2 under sv_lan=1" -ForegroundColor Green
+        } else {
+            Write-Warning "Could not match sv_lan block in InitConnectMethod.cpp!"
+        }
+    }
+}
+
+# ------------------------------------------------------------------------------
+# 5. Write Wave Client Direct-Connect helper config (auto-skip FiveM menu)
 # ------------------------------------------------------------------------------
 $waveConfig = @"
 # Default runtime flags bundled with WaveClient.exe
@@ -197,6 +239,6 @@ set wsc_backend_url "$BackendUrl"
 "@
 New-Item -ItemType Directory -Force -Path "$FivemDir\code\bin\five\release" | Out-Null
 Set-Content -Path "$FivemDir\code\bin\five\release\WaveClient.ini" -Value $waveConfig -Encoding UTF8
-Write-Host "[Patch 4/4] Wrote WaveClient.ini defaults" -ForegroundColor Green
+Write-Host "[Patch 5/5] Wrote WaveClient.ini defaults" -ForegroundColor Green
 
 Write-Host "=== All WAVE ROLEPLAY CitizenFX patches applied cleanly! ===" -ForegroundColor Cyan
