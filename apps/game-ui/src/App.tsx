@@ -103,13 +103,49 @@ export function App() {
   const [nickname, setNickname] = useState<string>(() => localStorage.getItem(STORAGE_NICK) || '');
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
-  const [connModal, setConnModal] = useState<ConnectionModalState>({
-    phase: 'idle',
-    serverName: 'WAVE ROLEPLAY',
-    message: '',
-    count: 0,
-    total: 0,
-    cancelable: true,
+  const [connModal, setConnModal] = useState<ConnectionModalState>(() => {
+    if (typeof window !== 'undefined' && typeof window.invokeNative !== 'function') {
+      const preview = new URLSearchParams(window.location.search).get('preview');
+      if (preview === 'connect') {
+        return {
+          phase: 'connecting',
+          serverName: 'WAVE ROLEPLAY',
+          message: 'Đã cấp quyền vào thành phố — đang tải tài nguyên...',
+          count: 42,
+          total: 100,
+          cancelable: true,
+        };
+      }
+      if (preview === 'ban') {
+        return {
+          phase: 'failed',
+          serverName: 'WAVE ROLEPLAY',
+          message:
+            '<h2>You have been temporarily banned from this server.</h2><strong>Your ban will expire in:</strong> 1 hour, 59 minutes<br><strong>Ban Date:</strong> Dec 20, 2026, 4:21:34 PM<br><strong>Ban Reason:</strong> Vi phạm luật Roleplay (RDM)<br><strong>Ban ID:</strong> <code>B62W-422D</code><br>Liên hệ Discord WAVE ROLEPLAY để kháng cáo.',
+          count: 0,
+          total: 0,
+          cancelable: false,
+        };
+      }
+      if (preview === 'kick') {
+        return {
+          phase: 'warning',
+          serverName: 'WAVE ROLEPLAY',
+          message: '[md]# Disconnected by server\n[txAdmin] You have been kicked: Bảo trì nhanh máy chủ, vui lòng vào lại sau 1 phút.',
+          count: 0,
+          total: 0,
+          cancelable: false,
+        };
+      }
+    }
+    return {
+      phase: 'idle',
+      serverName: 'WAVE ROLEPLAY',
+      message: '',
+      count: 0,
+      total: 0,
+      cancelable: true,
+    };
   });
 
   const primaryServer = useMemo(() => servers[0] ?? null, [servers]);
