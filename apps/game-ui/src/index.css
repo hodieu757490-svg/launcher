@@ -17,7 +17,7 @@
     padding: 0;
     overflow: hidden;
     user-select: none;
-    background-color: #14171d;
+    background-color: #11141a;
     font-family: 'Chakra Petch', 'Segoe UI', system-ui, sans-serif;
   }
 
@@ -27,59 +27,103 @@
   }
 }
 
-/* Smoky charcoal translucent mist base */
+/* Smoky charcoal base */
 .smoke-backdrop {
-  background:
-    radial-gradient(ellipse 75% 60% at 15% 15%, rgba(29, 78, 216, 0.16), transparent 62%),
-    radial-gradient(ellipse 65% 55% at 85% 88%, rgba(30, 58, 138, 0.18), transparent 60%),
-    radial-gradient(circle at 50% 45%, rgba(44, 50, 62, 0.42), rgba(18, 21, 27, 0.96) 76%),
-    #14171d;
+  background-color: #11141a;
 }
 
-/* Translucent smoky frosted glass panel — sharp 0px corners */
+/* Directional cinematic vignette over key art — keeps left text legible while showcasing city artwork */
+.hero-scrim {
+  background:
+    linear-gradient(
+      95deg,
+      rgba(16, 19, 25, 0.94) 0%,
+      rgba(18, 22, 29, 0.80) 36%,
+      rgba(18, 22, 29, 0.34) 64%,
+      rgba(14, 17, 23, 0.78) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(14, 17, 23, 0.76) 0%,
+      rgba(14, 17, 23, 0.08) 28%,
+      rgba(14, 17, 23, 0.22) 70%,
+      rgba(12, 15, 20, 0.92) 100%
+    );
+}
+
+/* Subtle analog film grain removes flat digital/AI look */
+.film-grain {
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.055'/%3E%3C/svg%3E");
+  mix-blend-mode: overlay;
+}
+
+/* Translucent smoky frosted glass — sharp 0px corners */
 .smoke-glass {
-  background: rgba(29, 33, 41, 0.58);
+  background: rgba(24, 28, 36, 0.62);
   border: 1px solid rgba(255, 255, 255, 0.09);
-  backdrop-filter: blur(22px) saturate(115%);
+  backdrop-filter: blur(20px) saturate(115%);
   box-shadow:
-    0 20px 52px rgba(0, 0, 0, 0.48),
+    0 22px 54px rgba(0, 0, 0, 0.52),
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
 .smoke-glass-dark {
-  background: rgba(19, 22, 28, 0.68);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(16, 19, 25, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   backdrop-filter: blur(16px);
 }
 
-.smoke-bar {
-  background: rgba(20, 23, 29, 0.72);
+.smoke-rail {
+  background: rgba(17, 20, 26, 0.78);
   border-color: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(20px);
+  backdrop-filter: blur(24px);
 }
 
-/* Deep Royal Blue tactical CTA */
+/* Signature AAA Deep Royal Blue CTA with diagonal light sweep */
 .cobalt-cta {
-  background: linear-gradient(95deg, #1e3a8a 0%, #1d4ed8 52%, #2563eb 100%);
-  border: 1px solid rgba(96, 165, 250, 0.42);
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(100deg, #1e3a8a 0%, #1d4ed8 55%, #2563eb 100%);
+  border: 1px solid rgba(96, 165, 250, 0.45);
   box-shadow:
-    0 10px 30px rgba(29, 78, 216, 0.38),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  transition: background-color 180ms ease, filter 180ms ease, box-shadow 180ms ease, opacity 180ms ease;
+    0 12px 34px rgba(29, 78, 216, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: filter 180ms ease, box-shadow 180ms ease, opacity 180ms ease;
+}
+
+.cobalt-cta::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -120%;
+  width: 70%;
+  height: 100%;
+  background: linear-gradient(
+    110deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.18) 50%,
+    transparent 100%
+  );
+  transition: left 480ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.cobalt-cta:hover:not(:disabled)::after {
+  left: 140%;
 }
 
 .cobalt-cta:hover:not(:disabled) {
-  filter: brightness(1.1);
+  filter: brightness(1.08);
   box-shadow:
-    0 14px 38px rgba(37, 99, 235, 0.52),
-    inset 0 1px 0 rgba(255, 255, 255, 0.34);
+    0 16px 42px rgba(37, 99, 235, 0.58),
+    inset 0 1px 0 rgba(255, 255, 255, 0.36);
 }
 
 .cobalt-cta:active:not(:disabled) {
   filter: brightness(0.95);
 }
 
-/* Subtle tactical corner accents */
+/* Tactical sharp L-corner accents */
 .tactical-corners {
   position: relative;
 }
@@ -88,8 +132,8 @@
 .tactical-corners::after {
   content: '';
   position: absolute;
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   pointer-events: none;
   z-index: 20;
 }
@@ -108,6 +152,22 @@
   border-right: 2px solid #1d4ed8;
 }
 
+@keyframes slowKenBurns {
+  0% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.07) translate3d(-1.2%, -0.6%, 0);
+  }
+  100% {
+    transform: scale(1.02) translate3d(0, 0, 0);
+  }
+}
+
+.animate-ken-burns {
+  animation: slowKenBurns 26s ease-in-out infinite;
+}
+
 @keyframes fadeInSharp {
   from {
     opacity: 0;
@@ -124,6 +184,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .animate-ken-burns,
   .animate-enter,
   .animate-pulse,
   .animate-spin {
@@ -132,17 +193,17 @@
 }
 
 .wave-scroll::-webkit-scrollbar {
-  width: 5px;
+  width: 4px;
 }
 
 .wave-scroll::-webkit-scrollbar-track {
-  background: rgba(18, 21, 27, 0.6);
+  background: rgba(16, 19, 25, 0.6);
 }
 
 .wave-scroll::-webkit-scrollbar-thumb {
-  background: rgba(29, 78, 216, 0.55);
+  background: rgba(29, 78, 216, 0.6);
 }
 
 .wave-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(37, 99, 235, 0.85);
+  background: rgba(37, 99, 235, 0.9);
 }
