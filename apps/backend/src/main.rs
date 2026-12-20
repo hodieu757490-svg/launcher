@@ -9,7 +9,7 @@ mod state;
 use crate::config::AppConfig;
 use crate::state::AppState;
 use anyhow::Context;
-use axum::http::{header, HeaderValue, Method};
+use axum::http::{header, Method};
 use sqlx::mysql::MySqlPoolOptions;
 use std::net::SocketAddr;
 use tower_http::cors::{Any, CorsLayer};
@@ -50,7 +50,11 @@ async fn main() -> anyhow::Result<()> {
 
     tracing::info!("WSC Rust Backend listening on http://{addr}");
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).await?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await?;
 
     Ok(())
 }

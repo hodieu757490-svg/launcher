@@ -20,6 +20,18 @@ pub async fn run_migrations_and_seed(db: &MySqlPool, config: &AppConfig) -> Resu
         sqlx::query(trimmed).execute(db).await?;
     }
 
+    // Ensure cybercafe-safe IP + player_name binding columns exist on join_tickets
+    let _ = sqlx::query(
+        "ALTER TABLE join_tickets ADD COLUMN IF NOT EXISTS issued_ip VARCHAR(64) NULL",
+    )
+    .execute(db)
+    .await;
+    let _ = sqlx::query(
+        "ALTER TABLE join_tickets ADD COLUMN IF NOT EXISTS player_name VARCHAR(64) NULL",
+    )
+    .execute(db)
+    .await;
+
     // Seed initial superadmin if no users exist yet.
     let (user_count,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM users")
         .fetch_one(db)

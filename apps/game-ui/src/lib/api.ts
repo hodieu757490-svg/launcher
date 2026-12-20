@@ -13,13 +13,6 @@ export interface UserProfile {
   whitelist_status: 'approved' | 'role_not_configured' | 'missing_role' | 'not_in_guild' | string;
 }
 
-export interface DetectedDiscordAccount {
-  id: string;
-  username: string;
-  global_name: string | null;
-  avatar_url: string | null;
-}
-
 export interface AuthResponse {
   token: string;
   user: UserProfile;
@@ -94,32 +87,6 @@ async function apiRequest<T>(
   return parsed as T;
 }
 
-export async function detectLocalDiscord(
-  baseUrl: string
-): Promise<DetectedDiscordAccount | null> {
-  const res = await apiRequest<{ detected: DetectedDiscordAccount | null }>(
-    baseUrl,
-    '/api/v1/auth/discord/local-detect'
-  );
-  return res.detected;
-}
-
-export async function confirmLocalDiscord(
-  baseUrl: string,
-  account: DetectedDiscordAccount
-): Promise<AuthResponse> {
-  return apiRequest<AuthResponse>(baseUrl, '/api/v1/auth/discord/local-confirm', {
-    method: 'POST',
-    body: JSON.stringify({
-      discord_id: account.id,
-      username: account.username,
-      global_name: account.global_name,
-      avatar_url: account.avatar_url,
-      hwid_hash: `wave-client-${account.id}`,
-    }),
-  });
-}
-
 export async function startDiscordBrowserPoll(
   baseUrl: string
 ): Promise<{ poll_id: string; url: string }> {
@@ -153,7 +120,8 @@ export async function issueJoinTicket(
   baseUrl: string,
   token: string,
   serverSlug: string,
-  hwidHash: string
+  hwidHash: string,
+  playerName?: string
 ): Promise<JoinTicketResponse> {
   return apiRequest<JoinTicketResponse>(
     baseUrl,
@@ -163,6 +131,7 @@ export async function issueJoinTicket(
       body: JSON.stringify({
         server_slug: serverSlug,
         hwid_hash: hwidHash,
+        player_name: playerName || undefined,
       }),
     },
     token

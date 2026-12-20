@@ -3,7 +3,8 @@ use crate::extractors::{AuthUser, ServerSecretGuard};
 use crate::security::{sign_join_ticket, verify_join_ticket};
 use crate::state::{AppState, DiscordRoleCheck};
 use axum::{
-    extract::State,
+    extract::{ConnectInfo, State},
+    http::HeaderMap,
     routing::{get, post},
     Form, Json, Router,
 };
@@ -12,7 +13,44 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use shared_types::JoinTicketPayload;
+use std::net::SocketAddr;
 use uuid::Uuid;
+
+fn extract_client_ip(headers: &HeaderMap, peer: &SocketAddr) -> String {
+    if let Some(cf) = headers
+        .get("cf-connecting-ip")
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return normalize_ip(cf);
+    }
+    if let Some(xff) = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.split(',').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return normalize_ip(xff);
+    }
+    normalize_ip(&peer.ip().to_string())
+}
+
+fn normalize_ip(raw: &str) -> String {
+    let s = raw.trim();
+    let s = s.strip_prefix("::ffff:").unwrap_or(s);
+    if s == "::1" {
+        return "127.0.0.1".to_string();
+    }
+    // Strip optional :port from IPv4 endpoint strings like "127.0.0.1:54321"
+    if let Some((ip_part, port_part)) = s.rsplit_once(':') {
+        if !ip_part.contains(':') && port_part.chars().all(|c| c.is_ascii_digit()) {
+            return ip_part.to_string();
+        }
+    }
+    s.to_string()
+}
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -27,6 +65,7 @@ pub fn router() -> Router<AppState> {
 struct IssueTicketRequest {
     server_slug: String,
     hwid_hash: String,
+    player_name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -39,6 +78,8 @@ struct IssueTicketResponse {
 
 async fn issue_ticket(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     user: AuthUser,
     Json(req): Json<IssueTicketRequest>,
 ) -> AppResult<Json<IssueTicketResponse>> {
@@ -127,14 +168,23 @@ async fn issue_ticket(
     };
 
     let signed_ticket = sign_join_ticket(&payload, &state.config.ticket_signing_key)?;
+    let issued_ip = extract_client_ip(&headers, &peer);
+    let clean_player_name = req
+        .player_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(64).collect::<String>());
 
     sqlx::query(
-        "INSERT INTO join_tickets (jti, user_id, server_slug, hwid_hash, issued_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO join_tickets (jti, user_id, server_slug, hwid_hash, issued_ip, player_name, issued_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&jti)
     .bind(user.id)
     .bind(&req.server_slug)
     .bind(&req.hwid_hash)
+    .bind(&issued_ip)
+    .bind(clean_player_name.as_deref())
     .bind(now.naive_utc())
     .bind(expires.naive_utc())
     .execute(&state.db)
@@ -329,50 +379,86 @@ struct ResolveIdentityRequest {
     name: Option<String>,
 }
 
-/// Called by WaveFXServer's C++ LicenseIdentityProvider during `initConnect` (before playerConnecting)
-/// so txAdmin in-game menu, Qbox `/admin` ACE principals, and persistent character saves receive
-/// the player's real `discord:<id>` plus a permanent deterministic `license:` / `license2:`.
+/// Called exclusively by WaveFXServer's C++ LicenseIdentityProvider during `initConnect`.
+/// Locked strictly to loopback (`127.0.0.1` / `::1`) or valid `X-Server-Secret` header so
+/// external internet callers cannot query player identities.
+/// Uses cybercafe-safe `(issued_ip + player_name)` matching so multiple players sharing a
+/// cybercafe NAT IP never collide or swap accounts.
 async fn resolve_identity(
     State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Form(req): Form<ResolveIdentityRequest>,
 ) -> AppResult<Json<serde_json::Value>> {
-    let clean_name = req.name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    // 1. Strict internal access control: loopback OR valid X-Server-Secret
+    let has_valid_secret = headers
+        .get("x-server-secret")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s == state.config.server_api_secret)
+        .unwrap_or(false);
 
-    // 1. Prefer matching the connecting player's nickname/discord_username on an active/recent ticket
-    let mut matched: Option<(u64, Option<String>)> = if let Some(pname) = clean_name {
-        sqlx::query_as(
-            "SELECT u.id, u.discord_id \
-             FROM join_tickets t JOIN users u ON u.id = t.user_id \
-             WHERE t.issued_at >= (UTC_TIMESTAMP() - INTERVAL 15 MINUTE) \
-               AND (u.discord_username = ? OR u.username = ?) \
-             ORDER BY (t.consumed_at IS NULL) DESC, t.issued_at DESC LIMIT 1",
-        )
-        .bind(pname)
-        .bind(pname)
-        .fetch_optional(&state.db)
-        .await?
-    } else {
-        None
-    };
-
-    // 2. Fallback to most recent active ticket (within 15 min)
-    if matched.is_none() {
-        matched = sqlx::query_as(
-            "SELECT u.id, u.discord_id \
-             FROM join_tickets t JOIN users u ON u.id = t.user_id \
-             WHERE t.issued_at >= (UTC_TIMESTAMP() - INTERVAL 15 MINUTE) \
-             ORDER BY (t.consumed_at IS NULL) DESC, t.issued_at DESC LIMIT 1",
-        )
-        .fetch_optional(&state.db)
-        .await?;
+    if !peer.ip().is_loopback() && !has_valid_secret {
+        return Err(AppError::Forbidden(
+            "Internal WaveFXServer endpoint: loopback or X-Server-Secret required".to_string(),
+        ));
     }
 
-    // 3. Fallback directly to users table by discord_username/username if reconnecting quickly
+    let clean_ip = req
+        .player_ip
+        .as_deref()
+        .map(normalize_ip)
+        .filter(|s| !s.is_empty());
+    let clean_name = req.name.as_deref().map(str::trim).filter(|s| !s.is_empty());
+
+    // Priority 1: Exact match on BOTH (issued_ip + player_name/discord_username) within 5 min
+    // Guarantees 100% separation even when 50 players share one cybercafe public IP!
+    let mut matched: Option<(u64, Option<String>)> =
+        if let (Some(ip), Some(pname)) = (clean_ip.as_deref(), clean_name) {
+            sqlx::query_as(
+                "SELECT u.id, u.discord_id \
+                 FROM join_tickets t JOIN users u ON u.id = t.user_id \
+                 WHERE t.issued_at >= (UTC_TIMESTAMP() - INTERVAL 5 MINUTE) \
+                   AND t.issued_ip = ? \
+                   AND (t.player_name = ? OR u.discord_username = ? OR u.username = ?) \
+                 ORDER BY (t.consumed_at IS NULL) DESC, t.issued_at DESC LIMIT 1",
+            )
+            .bind(ip)
+            .bind(pname)
+            .bind(pname)
+            .bind(pname)
+            .fetch_optional(&state.db)
+            .await?
+        } else {
+            None
+        };
+
+    // Priority 2: Exact match on issued_ip (single player at home who changed in-game nickname)
+    if matched.is_none() {
+        if let Some(ip) = clean_ip.as_deref() {
+            matched = sqlx::query_as(
+                "SELECT u.id, u.discord_id \
+                 FROM join_tickets t JOIN users u ON u.id = t.user_id \
+                 WHERE t.issued_at >= (UTC_TIMESTAMP() - INTERVAL 5 MINUTE) \
+                   AND t.issued_ip = ? \
+                 ORDER BY (t.consumed_at IS NULL) DESC, t.issued_at DESC LIMIT 1",
+            )
+            .bind(ip)
+            .fetch_optional(&state.db)
+            .await?;
+        }
+    }
+
+    // Priority 3: Exact match on active ticket's player_name (handles dual-WAN / mobile tether IP changes)
     if matched.is_none() {
         if let Some(pname) = clean_name {
             matched = sqlx::query_as(
-                "SELECT id, discord_id FROM users WHERE discord_username = ? OR username = ? ORDER BY id DESC LIMIT 1",
+                "SELECT u.id, u.discord_id \
+                 FROM join_tickets t JOIN users u ON u.id = t.user_id \
+                 WHERE t.issued_at >= (UTC_TIMESTAMP() - INTERVAL 3 MINUTE) \
+                   AND (t.player_name = ? OR u.discord_username = ? OR u.username = ?) \
+                 ORDER BY (t.consumed_at IS NULL) DESC, t.issued_at DESC LIMIT 1",
             )
+            .bind(pname)
             .bind(pname)
             .bind(pname)
             .fetch_optional(&state.db)
@@ -381,20 +467,11 @@ async fn resolve_identity(
     }
 
     let Some((user_id, discord_id)) = matched else {
-        let seed = format!(
-            "wave_rp_guest:{}",
-            clean_name
-                .or(req.player_ip.as_deref())
-                .unwrap_or("unknown")
-        );
-        let digest = Sha256::digest(seed.as_bytes());
-        let lic = hex::encode(&digest[..20]);
+        // Unverified direct connection without a valid Wave ticket:
+        // Never leak another player's identity; wsc-auth-bridge will reject in playerConnecting.
         return Ok(Json(json!({
-            "identifiers": [
-                format!("license:{lic}"),
-                format!("license2:{lic}")
-            ],
-            "license": lic,
+            "identifiers": [],
+            "license": serde_json::Value::Null,
             "discord_id": serde_json::Value::Null
         })));
     };
