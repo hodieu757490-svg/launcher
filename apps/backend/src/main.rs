@@ -55,22 +55,10 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn build_cors(origins: &[String]) -> CorsLayer {
-    let parsed: Vec<HeaderValue> = origins
-        .iter()
-        .filter_map(|o| HeaderValue::from_str(o).ok())
-        .collect();
-
-    if parsed.is_empty() {
-        CorsLayer::new()
-            .allow_origin(Any)
-            .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS])
-            .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
-    } else {
-        CorsLayer::new()
-            .allow_origin(parsed)
-            .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS])
-            .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
-            .allow_credentials(true)
-    }
+fn build_cors(_origins: &[String]) -> CorsLayer {
+    // Allow WaveClient embedded CEF (`nui://game`, `https://cfx-nui-*`), localhost & Tauri cleanly.
+    CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
 }

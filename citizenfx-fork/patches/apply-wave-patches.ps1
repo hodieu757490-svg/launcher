@@ -50,24 +50,60 @@ $waveIco = "$RepoRoot\apps\launcher\src-tauri\icons\icon.ico"
 $wavePng = "$RepoRoot\assets\wave-logo.png"
 
 if (Test-Path $waveIco) {
-    $icoTargets = Get-ChildItem -Path "$FivemDir\code\client\launcher" -Recurse -Filter "*.ico" -ErrorAction SilentlyContinue
+    $icoTargets = Get-ChildItem -Path "$FivemDir\code" -Recurse -Filter "fivem*.ico" -ErrorAction SilentlyContinue
     foreach ($ico in $icoTargets) {
         Copy-Item -LiteralPath $waveIco -Destination $ico.FullName -Force
         Write-Host "  Replaced icon: $($ico.FullName)"
     }
+    $icoAllLauncher = Get-ChildItem -Path "$FivemDir\code\client\launcher" -Recurse -Filter "*.ico" -ErrorAction SilentlyContinue
+    foreach ($ico in $icoAllLauncher) {
+        Copy-Item -LiteralPath $waveIco -Destination $ico.FullName -Force
+    }
 }
 
-# Update Launcher .rc version info strings (FiveM -> WaveClient / WAVE ROLEPLAY)
+# Update Launcher .rc version info strings (controls Task Manager process names: FiveM / FiveM RGL subprocess -> WAVE ROLEPLAY)
 $rcFiles = Get-ChildItem -Path "$FivemDir\code\client\launcher" -Recurse -Filter "*.rc" -ErrorAction SilentlyContinue
 foreach ($rc in $rcFiles) {
     $raw = Get-Content -LiteralPath $rc.FullName -Raw
     $updated = $raw `
+        -replace '#define\s+PRODUCT\s+"FiveM"', "#define PRODUCT `"$BrandTitle`"" `
+        -replace 'VALUE "CompanyName",\s*"[^"]*"', "VALUE `"CompanyName`", `"$BrandTitle`"" `
+        -replace 'VALUE "LegalCopyright",\s*"[^"]*"', "VALUE `"LegalCopyright`", `"(C) 2026 $BrandTitle`"" `
         -replace 'VALUE "ProductName",\s*"[^"]*"', "VALUE `"ProductName`", `"$BrandTitle`"" `
-        -replace 'VALUE "FileDescription",\s*"[^"]*"', "VALUE `"FileDescription`", `"$ProductName - $BrandTitle`"" `
+        -replace 'VALUE "FileDescription",\s*"[^"]*"', "VALUE `"FileDescription`", `"$BrandTitle`"" `
         -replace 'VALUE "OriginalFilename",\s*"[^"]*"', "VALUE `"OriginalFilename`", `"$ProductName.exe`""
     if ($updated -ne $raw) {
         Set-Content -LiteralPath $rc.FullName -Value $updated -Encoding UTF8
-        Write-Host "  Patched resource metadata: $($rc.Name)"
+        Write-Host "  Patched resource metadata & subprocess PRODUCT in: $($rc.Name)"
+    }
+}
+
+# Patch LauncherConfig.h PRODUCT_NAME (controls splash screen, AppUserModelID & dialogs)
+$launcherCfg = "$FivemDir\code\client\launcher\LauncherConfig.h"
+if (Test-Path $launcherCfg) {
+    $rawCfg = Get-Content -LiteralPath $launcherCfg -Raw
+    $patchedCfg = $rawCfg -replace '#define\s+PRODUCT_NAME\s+L"FiveM"', "#define PRODUCT_NAME L`"$BrandTitle`""
+    if ($patchedCfg -ne $rawCfg) {
+        Set-Content -LiteralPath $launcherCfg -Value $patchedCfg -Encoding UTF8
+        Write-Host "  Patched PRODUCT_NAME in LauncherConfig.h -> $BrandTitle"
+    }
+}
+
+# Patch main game window title on Windows Taskbar ("FiveM® by Cfx.re" -> "WAVE ROLEPLAY")
+$windowTitleFiles = @(
+    "$FivemDir\code\components\rage-graphics-five\src\RenderHooks.cpp",
+    "$FivemDir\code\components\net\src\NetLibrary.cpp"
+)
+foreach ($tf in $windowTitleFiles) {
+    if (Test-Path $tf) {
+        $raw = Get-Content -LiteralPath $tf -Raw
+        $updated = $raw `
+            -replace 'L"FiveM[^"]*by Cfx\.re"', "L`"$BrandTitle`"" `
+            -replace '#define\s+PRODUCT_NAME\s+"FiveM"', "#define PRODUCT_NAME `"$BrandTitle`""
+        if ($updated -ne $raw) {
+            Set-Content -LiteralPath $tf -Value $updated -Encoding UTF8
+            Write-Host "  Patched Taskbar window title in: $(Split-Path $tf -Leaf) -> $BrandTitle"
+        }
     }
 }
 

@@ -18,6 +18,7 @@ pub struct AppState {
     pub config: Arc<AppConfig>,
     pub http: reqwest::Client,
     pub oauth_states: Arc<RwLock<HashMap<String, PendingOAuthState>>>,
+    pub poll_tokens: Arc<RwLock<HashMap<String, (String, DateTime<Utc>)>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -35,6 +36,7 @@ impl AppState {
             config: Arc::new(config),
             http: reqwest::Client::new(),
             oauth_states: Arc::new(RwLock::new(HashMap::new())),
+            poll_tokens: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 

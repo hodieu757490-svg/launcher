@@ -20,6 +20,7 @@ apps/launcher/.tauri-keys/
 
 # Local FXServer runtime & CitizenFX Heavy Build Outputs
 server/fxserver/
+server/wave-fxserver/
 server/txData/
 apps/wsadmin/
 citizenfx-fork/fivem/

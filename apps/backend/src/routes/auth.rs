@@ -3,7 +3,7 @@ use crate::extractors::AuthUser;
 use crate::security::{hash_password, issue_jwt, verify_password};
 use crate::state::{AppState, DiscordRoleCheck, PendingOAuthState};
 use axum::{
-    extract::{Query, State},
+    extract::{Path, Query, State},
     response::{Html, IntoResponse, Redirect, Response},
     routing::{get, post},
     Json, Router,
@@ -21,7 +21,11 @@ pub fn router() -> Router<AppState> {
         .route("/discord/url", get(discord_oauth_url))
         .route("/discord/callback", get(discord_oauth_callback))
         .route("/discord/implicit", post(discord_implicit_finish))
+        .route("/discord/local-detect", get(discord_local_detect))
         .route("/discord/local-confirm", post(discord_local_confirm))
+        .route("/discord/poll-start", post(discord_poll_start))
+        .route("/discord/poll/:poll_id", get(discord_poll_status))
+        .route("/discord/poll-complete/:poll_id", get(discord_poll_complete))
 }
 
 #[derive(Deserialize)]
@@ -600,4 +604,151 @@ async fn discord_local_confirm(
     let token = issue_jwt(user_id, &uname, &role, &state.config.jwt_secret)?;
     let user = fetch_user_profile(&state, user_id).await?;
     Ok(Json(AuthResponse { token, user }))
+}
+
+/// Detects locally open Discord Desktop account via Windows Named Pipe (`\\.\pipe\discord-ipc-0..9`)
+/// so the in-game `WaveClient.exe` UI can offer 1-click "Đây có phải Discord của bạn không?" confirmation.
+async fn discord_local_detect(State(state): State<AppState>) -> AppResult<Json<serde_json::Value>> {
+    let client_id = state
+        .config
+        .discord_client_id
+        .clone()
+        .unwrap_or_else(|| "1526599897527357571".to_string());
+
+    let detected = tokio::task::spawn_blocking(move || -> Option<serde_json::Value> {
+        #[cfg(target_os = "windows")]
+        {
+            use std::fs::OpenOptions;
+            use std::io::{Read, Write};
+            for idx in 0..10 {
+                let pipe_path = format!(r"\\.\pipe\discord-ipc-{idx}");
+                let Ok(mut pipe) = OpenOptions::new().read(true).write(true).open(&pipe_path) else {
+                    continue;
+                };
+                let handshake = json!({ "v": 1, "client_id": client_id }).to_string();
+                let payload = handshake.as_bytes();
+                let mut frame = Vec::with_capacity(8 + payload.len());
+                frame.extend_from_slice(&0u32.to_le_bytes());
+                frame.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+                frame.extend_from_slice(payload);
+                if pipe.write_all(&frame).is_err() {
+                    continue;
+                }
+                let mut header = [0u8; 8];
+                if pipe.read_exact(&mut header).is_err() {
+                    continue;
+                }
+                let len = u32::from_le_bytes([header[4], header[5], header[6], header[7]]) as usize;
+                if len == 0 || len > 512 * 1024 {
+                    continue;
+                }
+                let mut body = vec![0u8; len];
+                if pipe.read_exact(&mut body).is_err() {
+                    continue;
+                }
+                if let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&body) {
+                    if let Some(u) = parsed.pointer("/data/user") {
+                        let id = u.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                        let username = u.get("username").and_then(|v| v.as_str()).unwrap_or("");
+                        if !id.is_empty() && !username.is_empty() {
+                            let global_name = u.get("global_name").and_then(|v| v.as_str());
+                            let avatar_url = u.get("avatar").and_then(|v| v.as_str()).map(|h| {
+                                format!("https://cdn.discordapp.com/avatars/{id}/{h}.png?size=256")
+                            });
+                            return Some(json!({
+                                "id": id,
+                                "username": username,
+                                "global_name": global_name,
+                                "avatar_url": avatar_url
+                            }));
+                        }
+                    }
+                }
+            }
+        }
+        None
+    })
+    .await
+    .unwrap_or(None);
+
+    Ok(Json(json!({ "detected": detected })))
+}
+
+/// Starts a browser-based Discord OAuth2 session for the in-game `WaveClient.exe` UI (works remotely on VPS too!).
+async fn discord_poll_start(State(state): State<AppState>) -> AppResult<Json<serde_json::Value>> {
+    let client_id = state.config.discord_client_id.as_ref().ok_or_else(|| {
+        AppError::BadRequest("DISCORD_CLIENT_ID is not configured".to_string())
+    })?;
+
+    let poll_id = Uuid::new_v4().to_string();
+    let state_token = Uuid::new_v4().to_string();
+    let redirect_after = format!(
+        "{}/api/v1/auth/discord/poll-complete/{poll_id}",
+        state.config.public_api_url
+    );
+
+    {
+        let mut map = state.oauth_states.write().await;
+        let now = Utc::now();
+        map.retain(|_, v| v.expires_at > now);
+        map.insert(
+            state_token.clone(),
+            PendingOAuthState {
+                redirect_after,
+                link_user_id: None,
+                expires_at: now + Duration::minutes(10),
+            },
+        );
+    }
+
+    let redirect_uri = urlencoding::encode(&state.config.discord_redirect_uri);
+    let response_type = if state.config.discord_client_secret.is_some() {
+        "code"
+    } else {
+        "token"
+    };
+    let url = format!(
+        "https://discord.com/api/oauth2/authorize?client_id={client_id}&redirect_uri={redirect_uri}&response_type={response_type}&scope=identify%20email&state={state_token}"
+    );
+
+    Ok(Json(json!({ "poll_id": poll_id, "url": url })))
+}
+
+#[derive(Deserialize)]
+struct PollCompleteQuery {
+    token: String,
+}
+
+async fn discord_poll_complete(
+    State(state): State<AppState>,
+    Path(poll_id): Path<String>,
+    Query(query): Query<PollCompleteQuery>,
+) -> Html<&'static str> {
+    let mut map = state.poll_tokens.write().await;
+    let now = Utc::now();
+    map.retain(|_, (_, exp)| *exp > now);
+    map.insert(poll_id, (query.token, now + Duration::minutes(5)));
+    Html(r#"<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>WAVE ROLEPLAY — Xác minh thành công</title></head>
+<body style="background:#040812;color:#e2e8f0;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">
+<div style="text-align:center;max-width:420px;padding:32px;border:1px solid #0284c7;border-radius:18px;background:#071124;box-shadow:0 20px 60px rgba(2,132,199,0.25)">
+  <h2 style="color:#38bdf8;margin:0 0 10px;letter-spacing:1px">WAVE ROLEPLAY</h2>
+  <p style="margin:0;font-size:15px">Xác minh Discord thành công! Bạn có thể đóng tab này và quay lại cửa sổ game.</p>
+</div></body></html>"#)
+}
+
+async fn discord_poll_status(
+    State(state): State<AppState>,
+    Path(poll_id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    let found = {
+        let mut map = state.poll_tokens.write().await;
+        map.remove(&poll_id).map(|(tok, _)| tok)
+    };
+    if let Some(tok) = found {
+        let claims = crate::security::verify_jwt(&tok, &state.config.jwt_secret)?;
+        let user = fetch_user_profile(&state, claims.sub).await?;
+        Ok(Json(json!({ "status": "completed", "token": tok, "user": user })))
+    } else {
+        Ok(Json(json!({ "status": "pending" })))
+    }
 }

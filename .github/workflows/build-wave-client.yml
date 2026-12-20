@@ -165,6 +165,14 @@ jobs:
         run: |
           $binDir = "${{ github.workspace }}\fivem-src\code\bin\five\release"
           if (Test-Path $binDir) {
+            # Bundle custom WAVE ROLEPLAY fullscreen in-game UI (ui.zip) + formaldev guard
+            $prebuiltUi = "${{ github.workspace }}\citizenfx-fork\prebuilt\ui.zip"
+            if (Test-Path $prebuiltUi) {
+              New-Item -ItemType Directory -Force -Path "$binDir\citizen" | Out-Null
+              Copy-Item $prebuiltUi "$binDir\citizen\ui.zip" -Force
+            }
+            New-Item -ItemType File -Force -Path "$binDir\WaveClient.exe.formaldev" | Out-Null
+            New-Item -ItemType File -Force -Path "$binDir\nobootstrap.txt" | Out-Null
             .\citizenfx-fork\scripts\package-client-manifest.ps1 `
               -BinDir $binDir `
               -OutDir "${{ github.workspace }}\dist-artifacts" `
