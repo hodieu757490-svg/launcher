@@ -164,7 +164,6 @@ jobs:
           $sourceOverrides = @(
             @{ Name = "GameServer.cpp"; Target = "citizen-server-impl\src\GameServer.cpp" },
             @{ Name = "InitConnectMethod.cpp"; Target = "citizen-server-impl\src\InitConnectMethod.cpp" },
-            @{ Name = "ServerLicensingComponent.cpp"; Target = "citizen-server-impl\src\ServerLicensingComponentWave.cpp" },
             @{ Name = "NetLibrary.cpp"; Target = "net\src\NetLibrary.cpp" },
             @{ Name = "NUIInitialize.cpp"; Target = "nui-core\src\NUIInitialize.cpp" }
           )
@@ -178,42 +177,7 @@ jobs:
           # The custom server licensing patch uses token update methods not present in the stock header.
           $licensingHeader = Join-Path $fivemDir "code\components\citizen-server-impl\include\ServerLicensingComponent.h"
           if (-not (Test-Path $licensingHeader)) { throw "ServerLicensingComponent.h was not found in CitizenFX source." }
-          $headerText = @'
-#pragma once
-
-class ServerLicensingComponent : public fwRefCountable
-{
-public:
-	ServerLicensingComponent(const std::string& key, const std::string& nucleusToken, const std::string& listingToken)
-		: m_key(key), m_nucleusToken(nucleusToken), m_listingToken(listingToken)
-	{
-	}
-
-	std::string GetLicenseKey() const { return m_key; }
-	std::string GetLicenseKeyToken() const { return m_key; }
-	std::string GetNucleusToken() const { return m_nucleusToken; }
-	std::string GetListingToken() const { return m_listingToken; }
-
-	void UpdateTokens(const std::string& keyToken, const std::string& nucleusToken, const std::string& listingToken)
-	{
-		m_key = keyToken;
-		m_nucleusToken = nucleusToken;
-		m_listingToken = listingToken;
-	}
-
-	void UpdateFakeToken(const std::string& token) { m_key = token; }
-
-private:
-	std::string m_key;
-	std::string m_nucleusToken;
-	std::string m_listingToken;
-};
-
-DECLARE_INSTANCE_TYPE(ServerLicensingComponent);
-
-#define LICENSING_EP "https://portal-api.cfx.re/"
-'@
-          Set-Content -Path $licensingHeader -Value $headerText -Encoding utf8
+          Copy-Item (Join-Path $overrides "ServerLicensingComponent.h") $licensingHeader -Force
 
           $configPath = Join-Path $fivemDir "code\components\config.lua"
           $config = Get-Content $configPath -Raw
