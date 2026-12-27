@@ -1,6 +1,12 @@
 return function()
 	filter {}
 
+	if _OPTIONS['game'] ~= 'server' then
+		removefiles {
+			'src/ServerLicensingComponent.cpp',
+		}
+	end
+
 	linkoptions "/DELAYLOAD:libcef.dll"
 	links { "libcef_dll", "delayimp", "libGLESv2" }
 	

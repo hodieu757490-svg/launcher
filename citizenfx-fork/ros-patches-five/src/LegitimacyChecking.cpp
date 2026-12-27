@@ -11,7 +11,8 @@
 
 #include <LegitimacyAPI.h>
 
-#include <botan/cbc.h>
+#include <botan/cipher_mode.h>
+#include <botan/hex.h>
 
 #include <Error.h>
 
@@ -350,15 +351,22 @@ void SetupEntitlementTables()
 {
 	if (!entitlement_tables_dec)
 	{
-		Botan::Pipe pipe(Botan::get_cipher("AES-256/CBC", Botan::SymmetricKey("7af5ce4e0224189eb1a0f7870a6a3c76bb10141dc26801ea37d142d96ff62675"), Botan::InitializationVector("58e742124051d7434ae7e0dbbfc89c23"), Botan::DECRYPTION));
-		pipe.process_msg(entitlement_tables, entitlement_tables_len);
+		auto decrypt = [](const uint8_t* data, size_t length)
+		{
+			auto cipher = Botan::Cipher_Mode::create("AES-256/CBC/PKCS7", Botan::Cipher_Dir::Decryption);
+			if (!cipher)
+			{
+				throw std::runtime_error("Botan AES-256/CBC cipher is unavailable");
+			}
+			cipher->set_key(Botan::hex_decode("7af5ce4e0224189eb1a0f7870a6a3c76bb10141dc26801ea37d142d96ff62675"));
+			cipher->start(Botan::hex_decode("58e742124051d7434ae7e0dbbfc89c23"));
+			Botan::secure_vector<uint8_t> output(data, data + length);
+			cipher->finish(output);
+			return output;
+		};
 
-		auto decryptedTables = pipe.read_all(0);
-
-		Botan::Pipe pipe2(Botan::get_cipher("AES-256/CBC", Botan::SymmetricKey("7af5ce4e0224189eb1a0f7870a6a3c76bb10141dc26801ea37d142d96ff62675"), Botan::InitializationVector("58e742124051d7434ae7e0dbbfc89c23"), Botan::DECRYPTION));
-		pipe2.process_msg(entitlement_key, entitlement_key_len);
-
-		auto decryptedKey = pipe2.read_all(0);
+		auto decryptedTables = decrypt(entitlement_tables, entitlement_tables_len);
+		auto decryptedKey = decrypt(entitlement_key, entitlement_key_len);
 
 		entitlement_tables_dec = new uint8_t[decryptedTables.size()];
 		memcpy(entitlement_tables_dec, decryptedTables.data(), decryptedTables.size());
