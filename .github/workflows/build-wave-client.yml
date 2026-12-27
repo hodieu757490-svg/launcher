@@ -165,13 +165,18 @@ jobs:
             @{ Name = "GameServer.cpp"; Target = "citizen-server-impl\src\GameServer.cpp" },
             @{ Name = "InitConnectMethod.cpp"; Target = "citizen-server-impl\src\InitConnectMethod.cpp" },
             @{ Name = "NetLibrary.cpp"; Target = "net\src\NetLibrary.cpp" },
-            @{ Name = "InterfaceMapper.cpp"; Target = "net\src\InterfaceMapperWave.cpp" },
+            @{ Name = "InterfaceMapper.cpp"; Target = "net\src\InterfaceMapperWave.cpp"; Create = $true },
             @{ Name = "NUIInitialize.cpp"; Target = "nui-core\src\NUIInitialize.cpp" }
           )
           foreach ($override in $sourceOverrides) {
             $from = Join-Path $overrides $override.Name
             $to = Join-Path (Join-Path $fivemDir "code\components") $override.Target
-            if (-not (Test-Path $from) -or -not (Test-Path $to)) { throw "Missing source override or CitizenFX target: $($override.Name)" }
+            if (-not (Test-Path $from)) { throw "Missing tracked source override: $($override.Name)" }
+            if ($override.Create) {
+              New-Item -ItemType Directory -Force -Path (Split-Path $to -Parent) | Out-Null
+            } elseif (-not (Test-Path $to)) {
+              throw "CitizenFX source target was not found: $to"
+            }
             Copy-Item $from $to -Force
           }
 
