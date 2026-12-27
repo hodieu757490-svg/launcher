@@ -90,13 +90,22 @@ jobs:
           choco install nasm -y --no-progress
           echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Shallow-clone citizenfx/fivem and initialize submodules
+      - name: Shallow-clone WAVE FiveM fork and initialize submodules
         shell: pwsh
         run: |
           $fivemDir = "${{ github.workspace }}\fivem-src"
-          git clone --depth 1 -c core.symlinks=true https://github.com/citizenfx/fivem.git $fivemDir
+          git clone --depth 1 -c core.symlinks=true https://github.com/fivem-wl/wl-fivem.git $fivemDir
           Set-Location $fivemDir
           git submodule update --init --depth 1 --jobs 16
+          $rosComponent = Join-Path $fivemDir "code\components\ros-patches-five"
+          if (-not (Test-Path (Join-Path $rosComponent "component.lua"))) {
+            throw "ros-patches-five component descriptor is missing from the WAVE FiveM source."
+          }
+          $rosSources = Get-ChildItem (Join-Path $rosComponent "src") -Filter "*.cpp" -File
+          if ($rosSources.Count -lt 1) {
+            throw "ros-patches-five has no C++ sources; refusing to build without the ROS patch component."
+          }
+          Write-Host "Verified ros-patches-five component with $($rosSources.Count) C++ source file(s)." -ForegroundColor Green
 
       - name: Apply WAVE ROLEPLAY C++ Branding, Direct-Launch & WASM Runtime Patches
         shell: pwsh

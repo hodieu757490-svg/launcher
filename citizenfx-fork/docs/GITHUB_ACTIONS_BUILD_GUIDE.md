@@ -2,7 +2,7 @@
 
 Workflow `.github/workflows/build-wave-client.yml` giúp máy chủ Windows của **GitHub Actions** tự động:
 1. Compile thư viện **Rust/WASM Lua Runtime** (`wsc_wasm_runtime.dll`).
-2. Clone mã nguồn mở `citizenfx/fivem` và tự áp toàn bộ patch **WAVE ROLEPLAY** (đổi icon/logo sang chữ **W** xanh dương, đổi tên thành `WaveClient.exe`, nhúng `citizen-scripting-wasm`, cấu hình vào thẳng game không hiện giao diện FiveM).
+2. Clone fork `fivem-wl/wl-fivem` (đã chứa component `ros-patches-five`) và áp patch **WAVE ROLEPLAY** (đổi icon/logo sang chữ **W** xanh dương, đổi tên thành `WaveClient.exe`, nhúng `citizen-scripting-wasm`, cấu hình vào thẳng game không hiện giao diện FiveM).
 3. Đóng gói sẵn **`WaveClient-win64.zip`**, **`WaveFXServer-win64.zip`** và **`client-manifest.json`** (SHA-256 từng file để Wave Launcher tự cập nhật cho người chơi).
 
 ---
