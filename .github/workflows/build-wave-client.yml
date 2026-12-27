@@ -57,12 +57,63 @@ jobs:
           Get-PSDrive C, D -ErrorAction SilentlyContinue | Select-Object Name, @{N='FreeGB';E={[math]::Round($_.Free/1GB,2)}}
 
       - name: Checkout WAVE ROLEPLAY Platform
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Activate Visual Studio 2022 x64 MSVC Toolchain (fixes GNU link.exe conflict)
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vsPath) { throw "Visual Studio 2022 with C++ x64 build tools not found." }
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvars64.bat"
+          if (-not (Test-Path $vcvars)) { throw "vcvars64.bat not found at $vcvars" }
+
+          $before = @{}
+          Get-ChildItem Env: | ForEach-Object { $before[$_.Name.ToUpperInvariant()] = $_.Value }
+
+          $envLines = cmd /s /c "call `"$vcvars`" >nul && set"
+          if ($LASTEXITCODE -ne 0) { throw "vcvars64.bat failed with exit code $LASTEXITCODE" }
+
+          foreach ($line in $envLines) {
+            $eq = $line.IndexOf('=')
+            if ($eq -le 0) { continue }
+            $name = $line.Substring(0, $eq)
+            $val  = $line.Substring($eq + 1)
+            $key  = $name.ToUpperInvariant()
+
+            if ($key -eq 'PATH') {
+              $origPath = $before['PATH']
+              $added = [System.Collections.Generic.List[string]]::new()
+              if ($origPath -and $val.EndsWith($origPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $prefix = $val.Substring(0, $val.Length - $origPath.Length)
+                foreach ($p in ($prefix -split ';')) {
+                  $clean = $p.Trim()
+                  if ($clean) { $added.Add($clean) }
+                }
+              } else {
+                $beforeSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+                foreach ($p in ($origPath -split ';')) {
+                  if ($p.Trim()) { [void]$beforeSet.Add($p.Trim().TrimEnd('\')) }
+                }
+                foreach ($p in ($val -split ';')) {
+                  $clean = $p.Trim()
+                  if ($clean -and -not $beforeSet.Contains($clean.TrimEnd('\'))) {
+                    $added.Add($clean)
+                  }
+                }
+              }
+              # GITHUB_PATH prepends each line sequentially, so reverse to keep vcvars64 priority order
+              $added.Reverse()
+              foreach ($p in $added) {
+                $p | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+              }
+            } elseif (-not $before.ContainsKey($key) -or $before[$key] -ne $val) {
+              if ($val -notmatch "[\r\n]") {
+                "$name=$val" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+              }
+            }
+          }
+          Write-Host "Activated MSVC x64 from: $vsPath" -ForegroundColor Green
 
       - name: Verify MSVC link.exe & cl.exe are active
         shell: pwsh
@@ -90,22 +141,13 @@ jobs:
           choco install nasm -y --no-progress
           echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Shallow-clone WAVE FiveM fork and initialize submodules
+      - name: Shallow-clone citizenfx/fivem and initialize submodules
         shell: pwsh
         run: |
           $fivemDir = "${{ github.workspace }}\fivem-src"
-          git clone --depth 1 -c core.symlinks=true https://github.com/fivem-wl/wl-fivem.git $fivemDir
+          git clone --depth 1 -c core.symlinks=true https://github.com/citizenfx/fivem.git $fivemDir
           Set-Location $fivemDir
           git submodule update --init --depth 1 --jobs 16
-          $rosComponent = Join-Path $fivemDir "code\components\ros-patches-five"
-          if (-not (Test-Path (Join-Path $rosComponent "component.lua"))) {
-            throw "ros-patches-five component descriptor is missing from the WAVE FiveM source."
-          }
-          $rosSources = Get-ChildItem (Join-Path $rosComponent "src") -Filter "*.cpp" -File
-          if ($rosSources.Count -lt 1) {
-            throw "ros-patches-five has no C++ sources; refusing to build without the ROS patch component."
-          }
-          Write-Host "Verified ros-patches-five component with $($rosSources.Count) C++ source file(s)." -ForegroundColor Green
 
       - name: Apply WAVE ROLEPLAY C++ Branding, Direct-Launch & WASM Runtime Patches
         shell: pwsh
@@ -202,7 +244,7 @@ jobs:
           }
 
       - name: Upload WaveClient & WaveFXServer Artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wave-roleplay-citizenfx-v${{ inputs.client_version }}
           path: |
