@@ -141,28 +141,95 @@ jobs:
           choco install nasm -y --no-progress
           echo "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-      - name: Shallow-clone WAVE FiveM fork and initialize submodules
+      - name: Shallow-clone current CitizenFX source and initialize submodules
         shell: pwsh
         run: |
           $fivemDir = "${{ github.workspace }}\fivem-src"
-          git clone --depth 1 -c core.symlinks=true https://github.com/fivem-wl/wl-fivem.git $fivemDir
+          git clone --depth 1 -c core.symlinks=true https://github.com/citizenfx/fivem.git $fivemDir
           Set-Location $fivemDir
-          # The fork points this submodule at an obsolete HTTP host; use the matching CitizenFX mirror.
-          git config -f .gitmodules submodule.vendor/jitasm.url https://github.com/citizenfx/jitasm.git
           git submodule sync --recursive
           git submodule update --init --depth 1 --jobs 16
-          $rosComponent = Join-Path $fivemDir "code\components\ros-patches-five"
-          if (-not (Test-Path (Join-Path $rosComponent "component.lua"))) {
-            throw "ros-patches-five component descriptor is missing from the WAVE FiveM source."
+
+          # The ROS component is tracked in this repository, outside the ignored local FiveM checkout.
+          $rosSource = Join-Path "${{ github.workspace }}" "citizenfx-fork\ros-patches-five"
+          $rosTarget = Join-Path $fivemDir "code\components\ros-patches-five"
+          if (-not (Test-Path (Join-Path $rosSource "component.json")) -or -not (Test-Path (Join-Path $rosSource "component.lua"))) {
+            throw "Tracked ros-patches-five component is incomplete."
           }
-          if (-not (Test-Path (Join-Path $rosComponent "component.json"))) {
-            throw "ros-patches-five component metadata is missing from the WAVE FiveM source."
+          if (Test-Path $rosTarget) { Remove-Item $rosTarget -Recurse -Force }
+          Copy-Item $rosSource $rosTarget -Recurse
+
+          # Replace the matching native source files in place to avoid duplicate definitions.
+          $overrides = Join-Path "${{ github.workspace }}" "citizenfx-fork\ros-patches-five-overrides"
+          $sourceOverrides = @(
+            @{ Name = "GameServer.cpp"; Target = "citizen-server-impl\src\GameServer.cpp" },
+            @{ Name = "InitConnectMethod.cpp"; Target = "citizen-server-impl\src\InitConnectMethod.cpp" },
+            @{ Name = "ServerLicensingComponent.cpp"; Target = "citizen-server-impl\src\ServerLicensingComponentWave.cpp" },
+            @{ Name = "NetLibrary.cpp"; Target = "net\src\NetLibrary.cpp" },
+            @{ Name = "NUIInitialize.cpp"; Target = "nui-core\src\NUIInitialize.cpp" }
+          )
+          foreach ($override in $sourceOverrides) {
+            $from = Join-Path $overrides $override.Name
+            $to = Join-Path (Join-Path $fivemDir "code\components") $override.Target
+            if (-not (Test-Path $from) -or -not (Test-Path $to)) { throw "Missing source override or CitizenFX target: $($override.Name)" }
+            Copy-Item $from $to -Force
           }
-          $rosSources = Get-ChildItem (Join-Path $rosComponent "src") -Filter "*.cpp" -File
-          if ($rosSources.Count -lt 1) {
-            throw "ros-patches-five has no C++ sources; refusing to build without the ROS patch component."
+
+          # The custom server licensing patch uses token update methods not present in the stock header.
+          $licensingHeader = Join-Path $fivemDir "code\components\citizen-server-impl\include\ServerLicensingComponent.h"
+          if (-not (Test-Path $licensingHeader)) { throw "ServerLicensingComponent.h was not found in CitizenFX source." }
+          $headerText = @'
+#pragma once
+
+class ServerLicensingComponent : public fwRefCountable
+{
+public:
+	ServerLicensingComponent(const std::string& key, const std::string& nucleusToken, const std::string& listingToken)
+		: m_key(key), m_nucleusToken(nucleusToken), m_listingToken(listingToken)
+	{
+	}
+
+	std::string GetLicenseKey() const { return m_key; }
+	std::string GetLicenseKeyToken() const { return m_key; }
+	std::string GetNucleusToken() const { return m_nucleusToken; }
+	std::string GetListingToken() const { return m_listingToken; }
+
+	void UpdateTokens(const std::string& keyToken, const std::string& nucleusToken, const std::string& listingToken)
+	{
+		m_key = keyToken;
+		m_nucleusToken = nucleusToken;
+		m_listingToken = listingToken;
+	}
+
+	void UpdateFakeToken(const std::string& token) { m_key = token; }
+
+private:
+	std::string m_key;
+	std::string m_nucleusToken;
+	std::string m_listingToken;
+};
+
+DECLARE_INSTANCE_TYPE(ServerLicensingComponent);
+
+#define LICENSING_EP "https://portal-api.cfx.re/"
+'@
+          Set-Content -Path $licensingHeader -Value $headerText -Encoding utf8
+
+          $configPath = Join-Path $fivemDir "code\components\config.lua"
+          $config = Get-Content $configPath -Raw
+          if ($config -notmatch "(?m)^component 'ros-patches-five'\s*$") {
+            $anchor = "component 'net-base'"
+            if (-not $config.Contains($anchor)) { throw "Could not find component registration point in code/components/config.lua." }
+            $config = $config.Replace($anchor, "component 'ros-patches-five'`r`n$anchor")
+            Set-Content -Path $configPath -Value $config -NoNewline -Encoding utf8
           }
-          Write-Host "Verified ros-patches-five source component with $($rosSources.Count) C++ source file(s)." -ForegroundColor Green
+
+          $rosSources = Get-ChildItem (Join-Path $rosTarget "src") -Filter "*.cpp" -File -Recurse
+          if ($rosSources.Count -lt 10) { throw "ros-patches-five source files are incomplete ($($rosSources.Count) found)." }
+          if (-not (Select-String -Path $configPath -Pattern "(?m)^component 'ros-patches-five'\s*$" -Quiet)) {
+            throw "ros-patches-five was copied but not registered in code/components/config.lua."
+          }
+          Write-Host "Installed and registered ros-patches-five ($($rosSources.Count) C++ files)." -ForegroundColor Green
 
       - name: Apply WAVE ROLEPLAY C++ Branding, Direct-Launch & WASM Runtime Patches
         shell: pwsh
