@@ -11,6 +11,7 @@
 		"vendor:cpr",
 		"vendor:botan",
 		"vendor:zlib",
+		"vendor:udis86",
 		"net:http-server"
 	],
 	"provides": []

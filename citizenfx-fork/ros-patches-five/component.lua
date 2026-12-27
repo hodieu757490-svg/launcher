@@ -5,6 +5,9 @@ return function()
 		removefiles {
 			'src/ServerLicensingComponent.cpp',
 		}
+	else
+		includedirs { "components/citizen-server-impl/include" }
+		add_dependencies { 'citizen:server:impl' }
 	end
 
 	linkoptions "/DELAYLOAD:libcef.dll"

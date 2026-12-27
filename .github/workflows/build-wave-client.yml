@@ -165,6 +165,7 @@ jobs:
             @{ Name = "GameServer.cpp"; Target = "citizen-server-impl\src\GameServer.cpp" },
             @{ Name = "InitConnectMethod.cpp"; Target = "citizen-server-impl\src\InitConnectMethod.cpp" },
             @{ Name = "NetLibrary.cpp"; Target = "net\src\NetLibrary.cpp" },
+            @{ Name = "InterfaceMapper.cpp"; Target = "net\src\InterfaceMapperWave.cpp" },
             @{ Name = "NUIInitialize.cpp"; Target = "nui-core\src\NUIInitialize.cpp" }
           )
           foreach ($override in $sourceOverrides) {
@@ -172,6 +173,14 @@ jobs:
             $to = Join-Path (Join-Path $fivemDir "code\components") $override.Target
             if (-not (Test-Path $from) -or -not (Test-Path $to)) { throw "Missing source override or CitizenFX target: $($override.Name)" }
             Copy-Item $from $to -Force
+          }
+
+          # InterfaceMapper.cpp uses udis86 and is compiled into the current net component.
+          $netMetadataPath = Join-Path $fivemDir "code\components\net\component.json"
+          $netMetadata = Get-Content $netMetadataPath -Raw | ConvertFrom-Json
+          if ($netMetadata.dependencies -notcontains "vendor:udis86") {
+            $netMetadata.dependencies += "vendor:udis86"
+            $netMetadata | ConvertTo-Json -Depth 10 | Set-Content -Path $netMetadataPath -Encoding utf8
           }
 
           # The custom server licensing patch uses token update methods not present in the stock header.
@@ -238,8 +247,20 @@ jobs:
           if (-not $sln) { throw "No .sln generated in code\build\five" }
           $winSdk = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Include" -Directory | Where-Object { $_.Name -match '^10\.0\.' } | Sort-Object Name -Descending | Select-Object -First 1).Name
           Write-Host "Restoring NuGet packages for $($sln.FullName)..."
+          $packagesConfig = Join-Path $sln.DirectoryName "packages.config"
+          if (Test-Path $packagesConfig) {
+            nuget restore $packagesConfig -PackagesDirectory "$($sln.DirectoryName)\packages" -NonInteractive
+          }
           nuget restore $sln.FullName -PackagesDirectory "$($sln.DirectoryName)\packages" -NonInteractive
+          $genApiTargets = Join-Path $sln.DirectoryName "packages\Microsoft.DotNet.GenAPI.6.0.0-beta.21063.5\build\Microsoft.DotNet.GenAPI.targets"
+          if (-not (Test-Path $genApiTargets)) { throw "NuGet did not restore Microsoft.DotNet.GenAPI targets: $genApiTargets" }
           Write-Host "Building solution: $($sln.FullName) with WindowsTargetPlatformVersion=$winSdk"
+          foreach ($projectName in @("ros-patches-five.vcxproj", "net.vcxproj", "nui-core.vcxproj")) {
+            $projectPath = Join-Path $sln.DirectoryName $projectName
+            if (-not (Test-Path $projectPath)) { throw "Preflight project not found: $projectPath" }
+            Write-Host "Preflight compiling $projectName before the full client solution..."
+            msbuild $projectPath /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=$winSdk /m:4 /v:minimal
+          }
           msbuild $sln.FullName /p:Configuration=Release /p:Platform=x64 /p:WindowsTargetPlatformVersion=$winSdk /m:4 /v:minimal
           $componentManifest = "${{ github.workspace }}\fivem-src\code\bin\five\release\components.json"
           if (-not (Test-Path $componentManifest) -or -not (Select-String -Path $componentManifest -Pattern 'ros-patches:five' -Quiet)) {

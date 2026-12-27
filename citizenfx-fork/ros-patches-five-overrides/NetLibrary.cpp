@@ -11,8 +11,8 @@
 #include "ICoreGameInit.h"
 #include <mutex>
 #include <mmsystem.h>
-#include <SteamComponentAPI.h>
-#include <LegitimacyAPI.h>
+#include "../../ros-patches-five/include/SteamComponentAPI.h"
+#include "../../ros-patches-five/include/LegitimacyAPI.h"
 #include <IteratorView.h>
 #include <optional>
 #include <random>
