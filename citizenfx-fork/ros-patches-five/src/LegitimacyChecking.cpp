@@ -11,6 +11,7 @@
 
 #include <LegitimacyAPI.h>
 
+#include <botan/cbc.h>
 #include <botan/cipher_mode.h>
 #include <botan/hex.h>
 
@@ -353,7 +354,7 @@ void SetupEntitlementTables()
 	{
 		auto decrypt = [](const uint8_t* data, size_t length)
 		{
-			auto cipher = Botan::Cipher_Mode::create("AES-256/CBC/PKCS7", Botan::Cipher_Dir::Decryption);
+			auto cipher = Botan::Cipher_Mode::create("AES-256/CBC/PKCS7", Botan::DECRYPTION);
 			if (!cipher)
 			{
 				throw std::runtime_error("Botan AES-256/CBC cipher is unavailable");
@@ -1034,3 +1035,4 @@ static HookFunction hookFunction([]()
 
 	tokenVar->GetHelper()->SetValue(ros::GetEntitlementSource());
 });
+
